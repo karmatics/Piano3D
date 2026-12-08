@@ -1,0 +1,54 @@
+{
+  "name": "Piano3D",
+  "version": "1.0.0",
+  "description": "Standalone dual-mode 3D electronic keyboard / Wurlitzer asset sharing KeyGeometry & KeyVisuals with GlowTunes and WorkshopAssets",
+  "type": "luno-web-app",
+  "mainClass": "Piano3DAsset",
+  "entrypoint": {
+    "file": "src/Piano3DAsset.js",
+    "class": "Piano3DAsset",
+    "method": "run"
+  },
+  "main": [
+    "../AardvarkPlaylist/piano3d/utils/GeometryUtils3d.js",
+    "../AardvarkPlaylist/piano3d/KeyGeometry.js",
+    "../AardvarkPlaylist/piano3d/KeyVisuals.js",
+    "src/KeyboardCase3D.js",
+    "src/HologramProjector3D.js",
+    "src/GlbQueryTools.js",
+    "src/GlbLab3D.js",
+    "src/Piano3DAsset.js",
+    "src/GlowTunesBridge.js",
+    "src/FallingNotes3D.js"
+  ],
+  "library": [
+    "DomBasics.js",
+    "PopupBox.js",
+    "KeyCommandHandler.js",
+    "UITools.js",
+    "PianoPerformanceKit.js",
+    "ThreeJSLoader.js",
+    "ScenePropKit.js",
+    "sound_engines/WafLoader.js",
+    "sound_engines/WafPlayer.js",
+    "sound_engines/TinySynth.js",
+    "sound_engines/InstrumentSounds.js"
+  ],
+  "styles": [],
+  "visibilitySets": {
+    "piano-asset-lean": {
+      "description": "Piano3D case, GLB Lab analyzer & query tools, hologram projector, 3D falling notes, GlowTunes play-along bridge & dual-mode asset wrapper",
+      "trimMode": "full",
+      "files": [
+        "Piano3D/luno.json",
+        "Piano3D/src/KeyboardCase3D.js",
+        "Piano3D/src/HologramProjector3D.js",
+        "Piano3D/src/GlbQueryTools.js",
+        "Piano3D/src/GlbLab3D.js",
+        "Piano3D/src/FallingNotes3D.js",
+        "Piano3D/src/GlowTunesBridge.js",
+        "Piano3D/src/Piano3DAsset.js"
+      ]
+    }
+  }
+}
