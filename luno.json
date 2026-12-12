@@ -17,6 +17,7 @@
     "src/HologramProjector3D.js",
     "src/GlbQueryTools.js",
     "src/GlbLab3D.js",
+    "src/PianoEffects3D.js",
     "src/Piano3DAsset.js",
     "src/GlowTunesBridge.js",
     "src/FallingNotes3D.js"
@@ -26,6 +27,7 @@
     "PopupBox.js",
     "KeyCommandHandler.js",
     "UITools.js",
+    "GlbInspectorKit.js",
     "PianoPerformanceKit.js",
     "ThreeJSLoader.js",
     "ScenePropKit.js",
@@ -37,7 +39,7 @@
   "styles": [],
   "visibilitySets": {
     "piano-asset-lean": {
-      "description": "Piano3D case, GLB Lab analyzer & query tools, hologram projector, 3D falling notes, GlowTunes play-along bridge & dual-mode asset wrapper",
+      "description": "Piano3D case, GLB Lab analyzer & query tools, hologram projector, 3D falling notes, plasma/sparkle FX, GlowTunes play-along bridge & dual-mode asset wrapper",
       "trimMode": "full",
       "files": [
         "Piano3D/luno.json",
@@ -46,7 +48,39 @@
         "Piano3D/src/GlbQueryTools.js",
         "Piano3D/src/GlbLab3D.js",
         "Piano3D/src/FallingNotes3D.js",
+        "Piano3D/src/PianoEffects3D.js",
         "Piano3D/src/GlowTunesBridge.js",
+        "Piano3D/src/Piano3DAsset.js"
+      ]
+    },
+    "glb-and-3d-geometry": {
+      "description": "Focused LLM context for tricky 3D/GLB work: selective mirroring, horizontal-note back clearance, procedural walnut shader on GLBs & HologramProjector3D",
+      "trimMode": "full",
+      "files": [
+        "Piano3D/docs/piano3d-llm-handoff.html",
+        "Piano3D/src/KeyboardCase3D.js",
+        "Piano3D/src/GlbQueryTools.js",
+        "Piano3D/src/GlbLab3D.js",
+        "Piano3D/src/FallingNotes3D.js",
+        "Piano3D/src/HologramProjector3D.js",
+        "Piano3D/src/Piano3DAsset.js"
+      ]
+    },
+    "playalong-and-ui": {
+      "description": "Focused LLM context for YouTube pre-roll ad handling, playlist browsing, chord/arp controls & shared PianoPerformanceKit UI",
+      "trimMode": "full",
+      "libraryMode": "set",
+      "library": [
+        "Library/VideoPlayer.js",
+        "Library/PianoPerformanceKit.js",
+        "Library/GlbInspectorKit.js",
+        "Library/KeyCommandHandler.js:public"
+      ],
+      "files": [
+        "Piano3D/docs/piano3d-llm-handoff.html",
+        "Piano3D/src/GlowTunesBridge.js",
+        "Piano3D/src/FallingNotes3D.js",
+        "Piano3D/src/PianoEffects3D.js",
         "Piano3D/src/Piano3DAsset.js"
       ]
     }

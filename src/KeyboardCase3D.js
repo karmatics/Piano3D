@@ -23,33 +23,54 @@ class KeyboardCase3D {
   };
 
   static build(THREE, keybedBox, opts = {}) {
-      const style = (opts.style || 'wood').toLowerCase();
-      const group = new THREE.Group();
-      group.name = 'KeyboardCase3D';
-      if (style === 'none' || !keybedBox || keybedBox.isEmpty()) return group;
+        const style = (opts.style || 'wood').toLowerCase();
+        const group = new THREE.Group();
+        group.name = 'KeyboardCase3D';
+        if (style === 'none' || !keybedBox || keybedBox.isEmpty()) return group;
 
-      const dims = KeyboardCase3D._computeDims(keybedBox, style);
-      const mats = KeyboardCase3D._createMaterials(THREE, style === 'flat' ? 'wood' : style, dims);
+        const dims = KeyboardCase3D._computeDims(keybedBox, style);
+        const matTheme = style === 'flat' ? (opts.theme === 'dark' ? 'dark' : 'wood') : style;
+        const mats = KeyboardCase3D._createMaterials(THREE, matTheme, dims);
 
-      if (style === 'flat') {
-        group.add(KeyboardCase3D._buildFlatChassis(THREE, mats, dims));
-        group.add(KeyboardCase3D._buildFlatEndCheeks(THREE, mats, dims));
-      } else {
-        group.add(KeyboardCase3D._buildChassis(THREE, mats, dims));
-        group.add(KeyboardCase3D._buildEndCheeks(THREE, mats, dims));
-        group.add(KeyboardCase3D._buildModWheelDeck(THREE, mats, dims));
-        group.add(KeyboardCase3D._buildKnobs(THREE, mats, dims));
+        if (style === 'flat') {
+          group.add(KeyboardCase3D._buildFlatChassis(THREE, mats, dims));
+          group.add(KeyboardCase3D._buildFlatEndCheeks(THREE, mats, dims));
+        } else {
+          const chassis = KeyboardCase3D._buildChassis(THREE, mats, dims);
+          const cheeks = KeyboardCase3D._buildEndCheeks(THREE, mats, dims);
+          const modDeck = KeyboardCase3D._buildModWheelDeck(THREE, mats, dims);
+          const knobs = KeyboardCase3D._buildKnobs(THREE, mats, dims);
+
+          // Group retractable rear elements so tilting notes backwards smoothly clears the deck
+          const retractables = [];
+          if (chassis.userData.retractGroup) retractables.push(chassis.userData.retractGroup);
+          if (cheeks.userData.retractGroup) retractables.push(cheeks.userData.retractGroup);
+
+          // Attach knobs to the retractable rear deck so they stow cleanly with it
+          if (chassis.userData.retractGroup) {
+            chassis.userData.retractGroup.add(knobs);
+          } else {
+            group.add(knobs);
+          }
+
+          group.add(chassis, cheeks, modDeck);
+          group.userData.retractables = retractables;
+          group.userData.retractDropY = Math.max(0.01, dims.deckTopY - (dims.whiteTopY - dims.kbD * 0.015));
+          group.userData.rearClearance = 0;
+        }
+
+        if (opts.showLegs) {
+          group.add(KeyboardCase3D._buildLegs(THREE, mats, dims));
+        }
+
+        group.userData.caseDims = dims;
+        group.userData.caseStyle = style;
+
+        if (opts.rearClearance) {
+          KeyboardCase3D.setRearClearance(group, opts.rearClearance);
+        }
+        return group;
       }
-
-      if (opts.showLegs) {
-        group.add(KeyboardCase3D._buildLegs(THREE, mats, dims));
-      }
-
-      group.userData.caseDims = dims;
-      group.userData.caseStyle = style;
-      return group;
-    }
-
   static _computeDims(box, style = 'wood') {
       const isFlat = style === 'flat';
       const kbW = Math.max(0.1, box.max.x - box.min.x);
@@ -306,83 +327,139 @@ class KeyboardCase3D {
   }
 
   static _buildChassis(THREE, m, d) {
-    const g = new THREE.Group();
-    g.name = 'WoodChassis';
+        const g = new THREE.Group();
+        g.name = 'WoodChassis';
 
-    const panZ = (d.frontZ + d.backZ) * 0.5;
-    g.add(KeyboardCase3D._box(THREE, d.innerW, d.panH, d.totalD, m.bodyX, d.innerCx, d.panBottomY + d.panH * 0.5, panZ, 'BottomPan'));
+        const panZ = (d.frontZ + d.backZ) * 0.5;
+        g.add(KeyboardCase3D._box(THREE, d.innerW, d.panH, d.totalD, m.bodyX, d.innerCx, d.panBottomY + d.panH * 0.5, panZ, 'BottomPan'));
 
-    const lipH = Math.max(d.panH * 0.85, (d.whiteTopY - d.keyBottomY) * 0.60);
-    const lipY = d.panBottomY + d.panH * 0.5 + lipH * 0.5;
-    g.add(KeyboardCase3D._box(THREE, d.innerW, lipH, d.frontLipD, m.bodyX, d.innerCx, lipY, d.keyFrontZ + d.frontLipD * 0.5, 'FrontKeyslip'));
+        const lipH = Math.max(d.panH * 0.85, (d.whiteTopY - d.keyBottomY) * 0.60);
+        const lipY = d.panBottomY + d.panH * 0.5 + lipH * 0.5;
+        g.add(KeyboardCase3D._box(THREE, d.innerW, lipH, d.frontLipD, m.bodyX, d.innerCx, lipY, d.keyFrontZ + d.frontLipD * 0.5, 'FrontKeyslip'));
 
-    const floorH = Math.max(d.kbD * 0.02, 0.004);
-    g.add(KeyboardCase3D._box(THREE, d.kbW, floorH, d.kbD * 0.98, m.recess, (d.leftKeyX + d.rightKeyX) * 0.5, d.keyBottomY - floorH * 0.5, (d.keyBackZ + d.keyFrontZ) * 0.5, 'KeybedShadowFloor'));
+        const floorH = Math.max(d.kbD * 0.02, 0.004);
+        g.add(KeyboardCase3D._box(THREE, d.kbW, floorH, d.kbD * 0.98, m.recess, (d.leftKeyX + d.rightKeyX) * 0.5, d.keyBottomY - floorH * 0.5, (d.keyBackZ + d.keyFrontZ) * 0.5, 'KeybedShadowFloor'));
 
-    const feltH = Math.max(d.kbD * 0.022, 0.004);
-    const feltD = Math.max(d.kbD * 0.028, 0.005);
-    g.add(KeyboardCase3D._box(THREE, d.kbW, feltH, feltD, m.felt, (d.leftKeyX + d.rightKeyX) * 0.5, d.whiteTopY + feltH * 0.3, d.keyBackZ - feltD * 0.35, 'FeltStrip'));
+        const deckFrontZ = d.keyBackZ - d.kbD * 0.015;
+        const effRearD = Math.max(d.kbD * 0.25, deckFrontZ - d.backZ);
+        const rearZ = d.backZ + effRearD * 0.5;
+        const panTopY = d.panBottomY + d.panH;
+        const flushTopY = d.whiteTopY - d.kbD * 0.015;
 
-    const deckFrontZ = d.keyBackZ - d.kbD * 0.015;
-    const effRearD = Math.max(d.kbD * 0.25, deckFrontZ - d.backZ);
-    const rearH = d.deckTopY - (d.panBottomY + d.panH);
-    const rearZ = d.backZ + effRearD * 0.5;
-    g.add(KeyboardCase3D._box(THREE, d.innerW, rearH, effRearD, m.bodyX, d.innerCx, d.panBottomY + d.panH + rearH * 0.5, rearZ, 'RearWoodDeck'));
+        // Permanent flush lower rear body (stays completely clear of horizontal 90° note flow)
+        const lowerH = Math.max(0.05, flushTopY - panTopY);
+        g.add(KeyboardCase3D._box(THREE, d.innerW, lowerH, effRearD, m.bodyX, d.innerCx, panTopY + lowerH * 0.5, rearZ, 'RearLowerDeck'));
 
-    return g;
-  }
+        // Flush dark felt trim at back of white keys (always safely below/at whiteTopY)
+        const feltH = Math.max(d.kbD * 0.016, 0.003);
+        const feltD = Math.max(d.kbD * 0.024, 0.004);
+        g.add(KeyboardCase3D._box(THREE, d.kbW, feltH, feltD, m.felt, (d.leftKeyX + d.rightKeyX) * 0.5, d.whiteTopY - feltH * 0.45, d.keyBackZ - feltD * 0.35, 'FeltStrip'));
+
+        // Retractable upper rear deck (pivots cleanly down from flushTopY when notes tilt backwards)
+        const upperH = Math.max(0.05, d.deckTopY - flushTopY);
+        const retractGroup = new THREE.Group();
+        retractGroup.name = 'RearDeckRetractGroup';
+        retractGroup.position.set(0, flushTopY, 0);
+        retractGroup.userData.baseY = flushTopY;
+        retractGroup.userData.extraDrop = d.kbD * 0.008;
+
+        retractGroup.add(KeyboardCase3D._box(THREE, d.innerW, upperH, effRearD, m.bodyX, d.innerCx, upperH * 0.5, rearZ, 'RearWoodDeckUpper'));
+        g.add(retractGroup);
+        g.userData.retractGroup = retractGroup;
+
+        return g;
+      }
 
   static _buildEndCheeks(THREE, m, d) {
-    const g = new THREE.Group();
-    g.name = 'SculptedEndCheeks';
+        const g = new THREE.Group();
+        g.name = 'SculptedEndCheeks';
 
-    const shape = new THREE.Shape();
-    const r = d.kbD * 0.032;
-    const frontTopY = d.whiteTopY + d.kbD * 0.035;
-    const rearTopY = d.deckTopY + d.kbD * 0.012;
-    const slopeTopZ = d.keyBackZ + d.kbD * 0.01;
-    const slopeBotZ = d.keyBackZ + d.kbD * 0.14;
+        const r = d.kbD * 0.030;
+        const baseTopY = d.whiteTopY + d.kbD * 0.032;
+        const rearTopY = d.deckTopY + d.kbD * 0.012;
+        const slopeTopZ = d.keyBackZ + d.kbD * 0.01;
+        const slopeBotZ = d.keyBackZ + d.kbD * 0.14;
+        const bev = Math.min(d.cheekW * 0.06, d.kbD * 0.009);
+        const extDepth = Math.max(0.005, d.cheekW - bev * 2);
 
-    shape.moveTo(d.backZ + r, d.panBottomY);
-    shape.lineTo(d.frontZ - r, d.panBottomY);
-    shape.quadraticCurveTo(d.frontZ, d.panBottomY, d.frontZ, d.panBottomY + r);
-    shape.lineTo(d.frontZ, frontTopY - r);
-    shape.quadraticCurveTo(d.frontZ, frontTopY, d.frontZ - r, frontTopY);
-    shape.lineTo(slopeBotZ + r, frontTopY);
-    shape.quadraticCurveTo(slopeBotZ, frontTopY, slopeBotZ - r * 0.5, frontTopY + r * 0.65);
-    shape.lineTo(slopeTopZ + r * 0.5, rearTopY - r * 0.65);
-    shape.quadraticCurveTo(slopeTopZ, rearTopY, slopeTopZ - r, rearTopY);
-    shape.lineTo(d.backZ + r, rearTopY);
-    shape.quadraticCurveTo(d.backZ, rearTopY, d.backZ, rearTopY - r);
-    shape.lineTo(d.backZ, d.panBottomY + r);
-    shape.quadraticCurveTo(d.backZ, d.panBottomY, d.backZ + r, d.panBottomY);
+        // 1) Low-profile permanent cheek base (always sleek & flush with keys)
+        const baseShape = new THREE.Shape();
+        baseShape.moveTo(d.backZ + r, d.panBottomY);
+        baseShape.lineTo(d.frontZ - r, d.panBottomY);
+        baseShape.quadraticCurveTo(d.frontZ, d.panBottomY, d.frontZ, d.panBottomY + r);
+        baseShape.lineTo(d.frontZ, baseTopY - r);
+        baseShape.quadraticCurveTo(d.frontZ, baseTopY, d.frontZ - r, baseTopY);
+        baseShape.lineTo(d.backZ + r, baseTopY);
+        baseShape.quadraticCurveTo(d.backZ, baseTopY, d.backZ, baseTopY - r);
+        baseShape.lineTo(d.backZ, d.panBottomY + r);
+        baseShape.quadraticCurveTo(d.backZ, d.panBottomY, d.backZ + r, d.panBottomY);
 
-    const bev = Math.min(d.cheekW * 0.06, d.kbD * 0.009);
-    const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: Math.max(0.005, d.cheekW - bev * 2),
-      bevelEnabled: true,
-      bevelThickness: bev,
-      bevelSize: bev * 0.85,
-      bevelSegments: 2
-    });
+        const baseGeo = new THREE.ExtrudeGeometry(baseShape, {
+          depth: extDepth,
+          bevelEnabled: true,
+          bevelThickness: bev,
+          bevelSize: bev * 0.85,
+          bevelSegments: 2
+        });
+        baseGeo.rotateY(-Math.PI / 2);
+        baseGeo.translate(d.cheekW - bev, 0, 0);
 
-    geo.rotateY(-Math.PI / 2);
-    geo.translate(d.cheekW - bev, 0, 0);
+        const leftBase = new THREE.Mesh(baseGeo, m.cheekL);
+        leftBase.position.x = d.outerLeftX;
+        leftBase.castShadow = leftBase.receiveShadow = true;
+        leftBase.name = 'LeftWoodCheekBase';
 
-    const leftCheek = new THREE.Mesh(geo, m.cheekL);
-    leftCheek.position.x = d.outerLeftX;
-    leftCheek.castShadow = leftCheek.receiveShadow = true;
-    leftCheek.name = 'LeftWoodCheek';
+        const rightBase = new THREE.Mesh(baseGeo, m.cheekR);
+        rightBase.position.x = d.innerRightX;
+        rightBase.castShadow = rightBase.receiveShadow = true;
+        rightBase.name = 'RightWoodCheekBase';
+        g.add(leftBase, rightBase);
 
-    const rightCheek = new THREE.Mesh(geo, m.cheekR);
-    rightCheek.position.x = d.innerRightX;
-    rightCheek.castShadow = rightCheek.receiveShadow = true;
-    rightCheek.name = 'RightWoodCheek';
+        // 2) Retractable rear sculpted shoulder caps (retract smoothly down into baseTopY when notes tilt)
+        const capPivotY = baseTopY - d.kbD * 0.010;
+        const capH = Math.max(0.05, rearTopY - capPivotY);
+        const capR = Math.min(r * 0.85, capH * 0.35);
+        const capShape = new THREE.Shape();
+        capShape.moveTo(d.backZ + capR, 0);
+        capShape.lineTo(slopeBotZ, 0);
+        capShape.lineTo(slopeTopZ + capR * 0.5, capH - capR * 0.65);
+        capShape.quadraticCurveTo(slopeTopZ, capH, slopeTopZ - capR, capH);
+        capShape.lineTo(d.backZ + capR, capH);
+        capShape.quadraticCurveTo(d.backZ, capH, d.backZ, capH - capR);
+        capShape.lineTo(d.backZ, 0);
 
-    g.add(leftCheek, rightCheek);
-    return g;
-  }
+        const capGeo = new THREE.ExtrudeGeometry(capShape, {
+          depth: Math.max(0.004, extDepth * 0.98),
+          bevelEnabled: true,
+          bevelThickness: bev * 0.85,
+          bevelSize: bev * 0.72,
+          bevelSegments: 2
+        });
+        capGeo.rotateY(-Math.PI / 2);
+        capGeo.translate(d.cheekW - bev, 0, 0);
 
+        const retractGroup = new THREE.Group();
+        retractGroup.name = 'CheeksRearRetractGroup';
+        retractGroup.position.set(0, capPivotY, 0);
+        retractGroup.userData.baseY = capPivotY;
+        retractGroup.userData.extraDrop = d.kbD * 0.006;
+
+        const leftCap = new THREE.Mesh(capGeo, m.cheekL);
+        leftCap.position.x = d.outerLeftX;
+        leftCap.castShadow = leftCap.receiveShadow = true;
+        leftCap.name = 'LeftWoodCheekCap';
+
+        const rightCap = new THREE.Mesh(capGeo, m.cheekR);
+        rightCap.position.x = d.innerRightX;
+        rightCap.castShadow = rightCap.receiveShadow = true;
+        rightCap.name = 'RightWoodCheekCap';
+
+        retractGroup.add(leftCap, rightCap);
+        g.add(retractGroup);
+        g.userData.retractGroup = retractGroup;
+
+        return g;
+      }
   static _buildModWheelDeck(THREE, m, d) {
     const g = new THREE.Group();
     g.name = 'ModWheelDeck';
@@ -430,42 +507,43 @@ class KeyboardCase3D {
   }
 
   static _buildKnobs(THREE, m, d) {
-    const g = new THREE.Group();
-    g.name = 'RotaryKnobs';
+        const g = new THREE.Group();
+        g.name = 'RotaryKnobs';
 
-    const knobR = d.kbD * 0.064;
-    const knobH = d.kbD * 0.090;
-    const zPos = d.backZ + d.rearDeckD * 0.50;
-    const startX = d.leftKeyX + d.kbD * 0.08;
-    const spacing = d.kbD * 0.25;
+        const knobR = d.kbD * 0.064;
+        const knobH = d.kbD * 0.090;
+        const zPos = d.backZ + d.rearDeckD * 0.50;
+        const startX = d.leftKeyX + d.kbD * 0.08;
+        const spacing = d.kbD * 0.25;
+        const flushTopY = d.whiteTopY - d.kbD * 0.015;
+        const localDeckTopY = Math.max(0.05, d.deckTopY - flushTopY);
 
-    const baseGeo = new THREE.CylinderGeometry(knobR * 0.90, knobR * 1.04, knobH, 20);
-    const capGeo = new THREE.CylinderGeometry(knobR * 0.84, knobR * 0.88, knobH * 0.14, 20);
-    const tickGeo = new THREE.BoxGeometry(knobR * 0.13, knobH * 0.12, knobR * 0.54);
+        const baseGeo = new THREE.CylinderGeometry(knobR * 0.90, knobR * 1.04, knobH, 20);
+        const capGeo = new THREE.CylinderGeometry(knobR * 0.84, knobR * 0.88, knobH * 0.14, 20);
+        const tickGeo = new THREE.BoxGeometry(knobR * 0.13, knobH * 0.12, knobR * 0.54);
 
-    const angles = [-0.55, 0.20, 0.75];
-    for (let i = 0; i < 3; i++) {
-      const kGroup = new THREE.Group();
-      kGroup.position.set(startX + i * spacing, d.deckTopY, zPos);
-      kGroup.rotation.y = angles[i];
+        const angles = [-0.55, 0.20, 0.75];
+        for (let i = 0; i < 3; i++) {
+          const kGroup = new THREE.Group();
+          kGroup.position.set(startX + i * spacing, localDeckTopY, zPos);
+          kGroup.rotation.y = angles[i];
 
-      const body = new THREE.Mesh(baseGeo, m.knob);
-      body.position.y = knobH * 0.5;
-      body.castShadow = true;
+          const body = new THREE.Mesh(baseGeo, m.knob);
+          body.position.y = knobH * 0.5;
+          body.castShadow = true;
 
-      const cap = new THREE.Mesh(capGeo, m.knobCap);
-      cap.position.y = knobH + knobH * 0.05;
+          const cap = new THREE.Mesh(capGeo, m.knobCap);
+          cap.position.y = knobH + knobH * 0.05;
 
-      const tick = new THREE.Mesh(tickGeo, m.tick);
-      tick.position.set(0, knobH + knobH * 0.10, -knobR * 0.25);
+          const tick = new THREE.Mesh(tickGeo, m.tick);
+          tick.position.set(0, knobH + knobH * 0.10, -knobR * 0.25);
 
-      kGroup.add(body, cap, tick);
-      g.add(kGroup);
-    }
+          kGroup.add(body, cap, tick);
+          g.add(kGroup);
+        }
 
-    return g;
-  }
-
+        return g;
+      }
   static _buildLegs(THREE, m, d) {
     const g = new THREE.Group();
     g.name = 'FurnitureWoodStand';
@@ -625,6 +703,30 @@ class KeyboardCase3D {
       g.add(leftCheek, rightCheek);
       return g;
     }
+
+  static setRearClearance(caseGroup, clearance = 0) {
+        if (!caseGroup || !caseGroup.userData) return 0;
+        const t = Math.max(0, Math.min(1, Number(clearance) || 0));
+        caseGroup.userData.rearClearance = t;
+        const retractables = caseGroup.userData.retractables;
+        if (!Array.isArray(retractables) || !retractables.length) return t;
+
+        // Smooth cubic ease for luxury motorized retraction
+        const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const dropY = caseGroup.userData.retractDropY || 1.0;
+
+        for (const grp of retractables) {
+          if (!grp) continue;
+          const baseY = grp.userData.baseY || 0;
+          const extraDrop = grp.userData.extraDrop || 0;
+          const scaleY = Math.max(0.001, 1.0 - ease * 0.995);
+          grp.scale.set(1, scaleY, 1);
+          grp.position.y = baseY - ease * extraDrop;
+          grp.visible = ease < 0.985;
+        }
+        void dropY;
+        return t;
+      }
 }
 
 globalThis.KeyboardCase3D = KeyboardCase3D;

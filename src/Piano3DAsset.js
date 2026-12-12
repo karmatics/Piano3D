@@ -43,39 +43,40 @@ class Piano3DAsset {
   }
 
   constructor(THREE = null, opts = {}) {
-      const isThreeObj = Boolean(THREE && typeof THREE.Group === 'function');
-      this.THREE = isThreeObj ? THREE : (globalThis.THREE || null);
-      const cfg = isThreeObj ? (opts || {}) : ((THREE && typeof THREE === 'object' ? THREE : opts) || {});
-      if (this.THREE && !globalThis.THREE) globalThis.THREE = this.THREE;
+        const isThreeObj = Boolean(THREE && typeof THREE.Group === 'function');
+        this.THREE = isThreeObj ? THREE : (globalThis.THREE || null);
+        const cfg = isThreeObj ? (opts || {}) : ((THREE && typeof THREE === 'object' ? THREE : opts) || {});
+        if (this.THREE && !globalThis.THREE) globalThis.THREE = this.THREE;
 
-      this.caseStyle = cfg.caseStyle || 'wood';
-      this.showLegs = Boolean(cfg.showLegs);
-      this.rainbowKeys = Boolean(cfg.rainbowKeys);
-      this.targetWidth = cfg.targetWidth || 0.88;
-      this.minMidi = cfg.minMidi !== undefined ? cfg.minMidi : 36;
-      this.maxMidi = cfg.maxMidi !== undefined ? cfg.maxMidi : 84;
-      this.dimensions = Object.assign(
-        Piano3DAsset.DEFAULT_DIMS(this.caseStyle !== 'none'),
-        cfg.dimensions || {}
-      );
-      if (cfg.whiteKeyHeight !== undefined) {
-        this.dimensions.whiteKeyHeight = cfg.whiteKeyHeight;
+        this.caseStyle = cfg.caseStyle || 'wood';
+        this.showLegs = Boolean(cfg.showLegs);
+        this.rainbowKeys = Boolean(cfg.rainbowKeys);
+        this.targetWidth = cfg.targetWidth || 0.88;
+        this._unitScale = cfg.unitScale || null;
+        this.minMidi = cfg.minMidi !== undefined ? cfg.minMidi : 36;
+        this.maxMidi = cfg.maxMidi !== undefined ? cfg.maxMidi : 84;
+        this.dimensions = Object.assign(
+          Piano3DAsset.DEFAULT_DIMS(this.caseStyle !== 'none'),
+          cfg.dimensions || {}
+        );
+        if (cfg.whiteKeyHeight !== undefined) {
+          this.dimensions.whiteKeyHeight = cfg.whiteKeyHeight;
+        }
+
+        this.root = null;
+        this.innerGroup = null;
+        this.keybedGroup = null;
+        this.caseGroup = null;
+        this.geometry = null;
+        this.visuals = null;
+        this._demoState = null;
+        this._app = null;
+        this._glbFitConfig = null;
+
+        if (this.THREE) {
+          this._initSceneObjects();
+        }
       }
-
-      this.root = null;
-      this.innerGroup = null;
-      this.keybedGroup = null;
-      this.caseGroup = null;
-      this.geometry = null;
-      this.visuals = null;
-      this._demoState = null;
-      this._app = null;
-      this._glbFitConfig = null;
-
-      if (this.THREE) {
-        this._initSceneObjects();
-      }
-    }
   _initKeybed() {
     if (typeof KeyGeometry === 'undefined' || typeof KeyVisuals === 'undefined') {
       throw new Error('Piano3DAsset requires KeyGeometry and KeyVisuals to be loaded.');
@@ -97,143 +98,181 @@ class Piano3DAsset {
   }
 
   _rebuild() {
-    const THREE = this.THREE;
-    const opts = {
-      showOuterShape: false,
-      showSurface: true,
-      showTriangles: false,
-      showBeziers: false,
-      showTrueArcs: false,
-      coloredSurfaces: false,
-      glowMode: false,
-      singleKeyMode: false,
-      leftHanded: false,
-      minMidi: this.minMidi,
-      maxMidi: this.maxMidi
-    };
+        const THREE = this.THREE;
+        const opts = {
+          showOuterShape: false,
+          showSurface: true,
+          showTriangles: false,
+          showBeziers: false,
+          showTrueArcs: false,
+          coloredSurfaces: false,
+          glowMode: false,
+          singleKeyMode: false,
+          leftHanded: false,
+          minMidi: this.minMidi,
+          maxMidi: this.maxMidi
+        };
 
-    this.geometry.dim = this.dimensions;
-    this.geometry.settings = this.dimensions;
-    const geoData = this.geometry.calculate(opts);
-    this.visuals.update(geoData, opts, this.dimensions);
-    if (this.rainbowKeys && typeof this.visuals.setRainbowWhiteKeys === 'function') {
-      this.visuals.setRainbowWhiteKeys(true);
-    }
-    if (this.fallingNotes) {
-      this.fallingNotes.refreshKeyCache();
-    }
+        this.geometry.dim = this.dimensions;
+        this.geometry.settings = this.dimensions;
+        const geoData = this.geometry.calculate(opts);
+        this.visuals.update(geoData, opts, this.dimensions);
+        if (this.rainbowKeys && typeof this.visuals.setRainbowWhiteKeys === 'function') {
+          this.visuals.setRainbowWhiteKeys(true);
+        }
 
-    if (this.caseGroup) {
-      this.innerGroup.remove(this.caseGroup);
-      this._disposeObject(this.caseGroup);
-      this.caseGroup = null;
-    }
+        if (this.caseGroup) {
+          this.innerGroup.remove(this.caseGroup);
+          this._disposeObject(this.caseGroup);
+          this.caseGroup = null;
+        }
 
-    this.innerGroup.position.set(0, 0, 0);
-    this.innerGroup.scale.set(1, 1, 1);
-    this.innerGroup.updateMatrixWorld(true);
+        this.innerGroup.position.set(0, 0, 0);
+        this.innerGroup.scale.set(1, 1, 1);
 
-    const keybedBox = new THREE.Box3().setFromObject(this.keybedGroup);
-    if (this.caseStyle !== 'none' && typeof KeyboardCase3D !== 'undefined') {
-      this.caseGroup = KeyboardCase3D.build(THREE, keybedBox, {
-        style: this.caseStyle,
-        showLegs: this.showLegs
-      });
-      this.innerGroup.add(this.caseGroup);
-      this.innerGroup.updateMatrixWorld(true);
-    }
+        // Compute keybedBox purely in innerGroup local space (immune to Workshop parent position/rotation/scale & fallingNotes!)
+        const keybedBox = this._computeLocalBox([this.keybedGroup]);
+        if (this.caseStyle !== 'none' && typeof KeyboardCase3D !== 'undefined' && !keybedBox.isEmpty()) {
+          this.caseGroup = KeyboardCase3D.build(THREE, keybedBox, {
+            style: this.caseStyle,
+            showLegs: this.showLegs,
+            rearClearance: this._rearClearance || 0
+          });
+          this.innerGroup.add(this.caseGroup);
+        }
 
-    this._normalizeBounds();
-  }
-
-  _normalizeBounds() {
-      const THREE = this.THREE;
-      if (this._glbFitConfig && this.keybedGroup) {
-        const cfg = this._glbFitConfig;
-        const kbBox = new THREE.Box3().setFromObject(this.keybedGroup);
-        if (kbBox.isEmpty()) return;
-
-        const kbSize = kbBox.getSize(new THREE.Vector3());
-        const kbCenter = kbBox.getCenter(new THREE.Vector3());
-        const slotW = Math.max(0.05, cfg.max[0] - cfg.min[0]);
-        const slotD = Math.max(0.02, cfg.max[2] - cfg.min[2]);
-        const slotCx = (cfg.min[0] + cfg.max[0]) * 0.5;
-
-        const sx = (slotW / Math.max(0.001, kbSize.x)) * (cfg.scaleXMul || 1);
-        const sy = sx * (cfg.scaleYMul || 1);
-        const sz = (slotD / Math.max(0.001, kbSize.z)) * (cfg.scaleZMul || 1);
-
-        const clearance = cfg.travelClearance !== undefined ? cfg.travelClearance : 0.022;
-        const whiteTopTargetY = cfg.min[1] + clearance;
-
-        this.innerGroup.scale.set(sx, sy, sz);
-        this.innerGroup.position.set(
-          slotCx - kbCenter.x * sx + (cfg.offsetX || 0),
-          whiteTopTargetY + (cfg.offsetY || 0),
-          cfg.max[2] - kbBox.max.z * sz + (cfg.offsetZ || 0)
-        );
-        this.innerGroup.updateMatrixWorld(true);
-        this.fallingNotes?.refreshKeyCache?.();
-        return;
+        this._normalizeBounds();
       }
 
-      const fullBox = new THREE.Box3().setFromObject(this.innerGroup);
-      if (fullBox.isEmpty()) return;
+  _normalizeBounds() {
+          const THREE = this.THREE;
+          if (this._glbFitConfig && this.keybedGroup) {
+            const cfg = this._glbFitConfig;
+            const kbBox = this._computeLocalBox([this.keybedGroup]);
+            if (kbBox.isEmpty()) return;
 
-      const size = fullBox.getSize(new THREE.Vector3());
-      const center = fullBox.getCenter(new THREE.Vector3());
-      const scale = this.targetWidth / Math.max(0.001, size.x);
+            const kbSize = kbBox.getSize(new THREE.Vector3());
+            const kbCenter = kbBox.getCenter(new THREE.Vector3());
+            const slotW = Math.max(0.05, cfg.max[0] - cfg.min[0]);
+            const slotD = Math.max(0.02, cfg.max[2] - cfg.min[2]);
+            const slotCx = (cfg.min[0] + cfg.max[0]) * 0.5;
 
-      this.innerGroup.scale.setScalar(scale);
-      this.innerGroup.position.set(
-        -center.x * scale,
-        -fullBox.min.y * scale,
-        -center.z * scale
-      );
-      this.innerGroup.updateMatrixWorld(true);
-      this.fallingNotes?.refreshKeyCache?.();
-    }
+            const sx = (slotW / Math.max(0.001, kbSize.x)) * (cfg.scaleXMul || 1);
+            const sy = sx * (cfg.scaleYMul || 1);
+            const sz = (slotD / Math.max(0.001, kbSize.z)) * (cfg.scaleZMul || 1);
+
+            const clearance = cfg.travelClearance !== undefined ? cfg.travelClearance : 0.022;
+            const whiteTopTargetY = cfg.min[1] + clearance;
+
+            this.innerGroup.scale.set(sx, sy, sz);
+            this.innerGroup.position.set(
+              slotCx - kbCenter.x * sx + (cfg.offsetX || 0),
+              whiteTopTargetY + (cfg.offsetY || 0),
+              cfg.max[2] - kbBox.max.z * sz + (cfg.offsetZ || 0)
+            );
+            this.innerGroup.updateMatrixWorld(true);
+            this.fallingNotes?.refreshKeyCache?.();
+            return;
+          }
+
+          // Compute bounds purely in innerGroup local space using ONLY keybed + case (excluding FallingNotes3D!)
+          const fullBox = this._computeLocalBox([this.keybedGroup, this.caseGroup]);
+          if (fullBox.isEmpty()) return;
+
+          const size = fullBox.getSize(new THREE.Vector3());
+          const center = fullBox.getCenter(new THREE.Vector3());
+
+          // Lock unit scale on initial build so individual keys keep a constant physical size
+          // when changing key span (37/49/61/88) or toggling case style.
+          if (!this._unitScale || !Number.isFinite(this._unitScale) || this._unitScale <= 0) {
+            this._unitScale = this.targetWidth / Math.max(0.001, size.x);
+          }
+          const scale = this._unitScale;
+
+          this.innerGroup.scale.setScalar(scale);
+          this.innerGroup.position.set(
+            -center.x * scale,
+            -fullBox.min.y * scale,
+            -center.z * scale
+          );
+          this.innerGroup.updateMatrixWorld(true);
+          this.fallingNotes?.refreshKeyCache?.();
+        }
   toggleNoteDisplay(midiCode, turnOn) {
-    if (this.visuals) this.visuals.toggleNoteDisplay(midiCode, turnOn);
-  }
+        if (this.visuals) this.visuals.toggleNoteDisplay(midiCode, turnOn);
+        if (this.effects) this.effects.onNoteToggle(midiCode, turnOn);
+      }
 
   turnOffAllNotes() {
-      if (this.visuals) this.visuals.turnOffAllNotes();
-      this.stopAllAudio();
-    }
-  setCaseStyle(style) {
-    const next = (style || 'wood').toLowerCase();
-    this.caseStyle = next;
-    if (next === 'none' && this.dimensions.whiteKeyHeight > 0.3) {
-      this.dimensions.whiteKeyHeight = 0.14;
-    } else if (next !== 'none' && this.dimensions.whiteKeyHeight < 0.3) {
-      this.dimensions.whiteKeyHeight = 0.72;
-    }
-    this._rebuild();
-  }
+        if (this.visuals) this.visuals.turnOffAllNotes();
+        if (this.effects) this.effects.clear();
+        this.stopAllAudio();
+      }
 
+  setCaseStyle(style) {
+        const next = (style || 'wood').toLowerCase();
+
+        // Built-in GLB piano cases (Steampunk Red Baron / Classic Upright)
+        if (Piano3DAsset.BUILTIN_GLB_CASES && Piano3DAsset.BUILTIN_GLB_CASES[next]) {
+          this.caseStyle = next;
+          this._perfCtrl?._emit?.();
+          this.loadBuiltinGlbCase(next);
+          return;
+        }
+
+        // Leaving GLB mode -> clean up mounted GLB case and restore procedural dimensions cleanly
+        this._loadingGlbStyle = null;
+        if (this._mountedGlbCase) {
+          if (this._mountedGlbCase.parent) this._mountedGlbCase.parent.remove(this._mountedGlbCase);
+          this._disposeObject(this._mountedGlbCase);
+          this._mountedGlbCase = null;
+        }
+        this._glbFitConfig = null;
+        this._glbFlattenState = null;
+        this._glbCaseStyleId = null;
+
+        if (this._savedProceduralState) {
+          this.minMidi = this._savedProceduralState.minMidi;
+          this.maxMidi = this._savedProceduralState.maxMidi;
+          this.dimensions.whiteKeyLengthExtension = this._savedProceduralState.whiteKeyLengthExtension;
+          this.dimensions.whiteKeyHeight = this._savedProceduralState.whiteKeyHeight;
+          this._savedProceduralState = null;
+        }
+
+        this.caseStyle = next;
+        if (next === 'none' && this.dimensions.whiteKeyHeight > 0.3) {
+          this.dimensions.whiteKeyHeight = 0.14;
+        } else if (next !== 'none' && this.dimensions.whiteKeyHeight < 0.3) {
+          this.dimensions.whiteKeyHeight = 0.72;
+        }
+        this._rebuild();
+        this._perfCtrl?._emit?.();
+      }
   cycleCaseStyle() {
       const styles = ['wood', 'flat', 'dark', 'none'];
       const idx = (styles.indexOf(this.caseStyle) + 1) % styles.length;
       this.setCaseStyle(styles[idx]);
       return this.caseStyle;
     }
+
   setKeyDepth(depthVal) {
-    this.dimensions.whiteKeyHeight = Math.max(0.10, Math.min(1.10, Number(depthVal) || 0.68));
-    this._rebuild();
-  }
+        this.dimensions.whiteKeyHeight = Math.max(0.10, Math.min(1.10, Number(depthVal) || 0.68));
+        this._rebuild();
+        this._perfCtrl?._emit?.();
+      }
 
   setLegsVisible(on) {
-    this.showLegs = Boolean(on);
-    this._rebuild();
-  }
+        this.showLegs = Boolean(on);
+        this._rebuild();
+        this._perfCtrl?._emit?.();
+      }
 
   setKeyRange(minMidi, maxMidi) {
-    this.minMidi = minMidi;
-    this.maxMidi = maxMidi;
-    this._rebuild();
-  }
-
+        this.minMidi = minMidi;
+        this.maxMidi = maxMidi;
+        this._rebuild();
+        this._perfCtrl?._emit?.();
+      }
   playDemo() {
       this.stopDemo();
       this.turnOffAllNotes();
@@ -283,273 +322,76 @@ class Piano3DAsset {
     }
 
   update(dt = 0.016) {
-      const safeDt = Math.min(0.1, Math.max(0, dt));
-      if (this.hologramProjector) {
-        this.hologramProjector.update(safeDt);
-      }
-      if (this._glowBridge && typeof this._glowBridge.syncVideoHost === 'function') {
-        this._glowBridge.syncVideoHost();
-      }
+        const safeDt = Math.min(0.1, Math.max(0, dt));
+        if (this.hologramProjector) {
+          this.hologramProjector.update(safeDt);
+        }
+        if (this.effects) {
+          this.effects.update(safeDt);
+        }
+        if (this._glowBridge && typeof this._glowBridge.syncVideoHost === 'function') {
+          this._glowBridge.syncVideoHost(safeDt);
+        }
 
-      if (this._demoState) {
-        this._demoState.nowMs += safeDt * 1000;
-        const nowMs = this._demoState.nowMs;
-
-        const shouldBeOn = new Set();
-        for (const n of this._demoState.notes) {
-          if (n.startMs <= nowMs && n.endMs > nowMs) {
-            shouldBeOn.add(n.mc);
+        // Smoothly animate rear case clearance when flowAngleDeg tilts backwards/upright
+        if (this._targetRearClearance !== undefined) {
+          const cur = this._rearClearance || 0;
+          const diff = this._targetRearClearance - cur;
+          if (Math.abs(diff) > 0.002) {
+            const step = Math.min(1, safeDt * 7.5);
+            this._applyRearClearance(cur + diff * step);
+          } else if (cur !== this._targetRearClearance) {
+            this._applyRearClearance(this._targetRearClearance);
           }
         }
 
-        for (const mc of this._demoState.activeNotes) {
-          if (!shouldBeOn.has(mc)) {
-            this.toggleNoteDisplay(mc, false);
-            if (typeof this.noteOff === 'function') this.noteOff(mc, 0);
-            this._demoState.activeNotes.delete(mc);
-          }
-        }
-        for (const mc of shouldBeOn) {
-          if (!this._demoState.activeNotes.has(mc)) {
-            this.toggleNoteDisplay(mc, true);
-            if (typeof this.noteOn === 'function') this.noteOn(mc, 96, 0);
-            this._demoState.activeNotes.add(mc);
-          }
-        }
+        if (this._demoState) {
+          this._demoState.nowMs += safeDt * 1000;
+          const nowMs = this._demoState.nowMs;
 
-        if (this.fallingNotes) {
-          this.fallingNotes.update(nowMs, safeDt);
-        }
-
-        if (nowMs >= this._demoState.endMs) {
-          this.stopDemo();
-        }
-        return;
-      }
-
-      if (this.fallingNotes && this._glowBridge && this._glowBridge.videoPlayer && this._glowBridge.videoPlayer.isReady) {
-        try {
-          const acc = this._glowBridge.videoPlayer.getAccurateTime();
-          if (acc && Number.isFinite(acc.time)) {
-            this.fallingNotes.update(acc.time * 1000, safeDt);
-          }
-        } catch (e) {}
-      }
-    }
-
-  openControlsDialog(env = null) {
-        const mk = globalThis.makeElement || ((t, a, ...c) => {
-          const el = document.createElement(t);
-          if (a) Object.assign(el, a);
-          c.flat().forEach(ch => ch && el.appendChild(typeof ch === 'string' ? document.createTextNode(ch) : ch));
-          return el;
-        });
-
-        const depthLabel = mk('span', { style: { color: '#38bdf8' } }, this.dimensions.whiteKeyHeight.toFixed(2));
-        const depthSlider = mk('input', {
-          type: 'range', min: '0.14', max: '1.05', step: '0.02',
-          value: String(this.dimensions.whiteKeyHeight),
-          style: { width: '100%' },
-          oninput: (e) => {
-            depthLabel.textContent = Number(e.target.value).toFixed(2);
-            this.setKeyDepth(e.target.value);
-          }
-        });
-
-        const curFt = this.fallingNotes ? this.fallingNotes.getHeightFeet() : 7.0;
-        const heightLabel = mk('span', { style: { color: '#38bdf8' } }, `${curFt.toFixed(1)} ft`);
-        const heightSlider = mk('input', {
-          type: 'range', min: '1.5', max: '12.0', step: '0.25',
-          value: String(curFt.toFixed(2)),
-          style: { width: '100%' },
-          oninput: (e) => {
-            const ft = Number(e.target.value);
-            heightLabel.textContent = `${ft.toFixed(1)} ft`;
-            this.setHologramHeightFeet(ft);
-          }
-        });
-
-        const curScale = this.fallingNotes ? this.fallingNotes.getTimeScale() : 0.5;
-        const scaleLabel = mk('span', { style: { color: '#38bdf8' } }, `${curScale.toFixed(2)}x`);
-        const scaleSlider = mk('input', {
-          type: 'range', min: '0.15', max: '2.50', step: '0.05',
-          value: String(curScale.toFixed(2)),
-          style: { width: '100%' },
-          oninput: (e) => {
-            const sc = Number(e.target.value);
-            scaleLabel.textContent = `${sc.toFixed(2)}x`;
-            this.fallingNotes?.setTimeScale(sc);
-          }
-        });
-
-        const curAngle = this.fallingNotes ? this.fallingNotes.flowAngleDeg : 0;
-        const angleLabel = mk('span', { style: { color: '#38bdf8' } }, `${Math.round(curAngle)}°`);
-        const angleSlider = mk('input', {
-          type: 'range', min: '0', max: '90', step: '1',
-          value: String(Math.round(curAngle)),
-          style: { width: '100%' },
-          oninput: (e) => {
-            const deg = Number(e.target.value);
-            angleLabel.textContent = `${Math.round(deg)}°`;
-            this.setFlowAngleDeg(deg, false);
-          }
-        });
-
-        const instNames = this.instruments?.getAvailableInstruments?.() || [
-          'Piano', 'Wurlitzer EP', 'Vibes', 'Electric Guitar', 'Marimba',
-          'Steel Drum', 'Harp', 'Music Box', 'Choir Aahs',
-          'Celesta', 'Chimes', 'Blocks', 'Synth'
-        ];
-        const curInst = this.instruments?.tracks?.[0]?.instrument || this._preferredInstrument || 'Piano';
-        const instSelect = mk('select', {
-          style: {
-            flex: '1', background: '#070a13', color: '#e2e8f0', border: '1px solid #334155',
-            borderRadius: '5px', padding: '4px 6px', fontFamily: 'monospace', fontSize: '11px', cursor: 'pointer'
-          },
-          onchange: (e) => {
-            this.setInstrument(e.target.value, 0);
-          }
-        }, instNames.map(n => mk('option', { value: n, selected: n === curInst }, n)));
-
-        const styleBtn = (id, label) => mk('button', {
-          style: { flex: 1, padding: '6px', background: this.caseStyle === id ? '#0284c7' : '#1e293b', color: '#fff', border: '1px solid #334155', borderRadius: '5px', cursor: 'pointer', fontFamily: 'monospace', fontSize: '11px' },
-          onclick: () => {
-            this.setCaseStyle(id);
-            depthSlider.value = String(this.dimensions.whiteKeyHeight);
-            depthLabel.textContent = this.dimensions.whiteKeyHeight.toFixed(2);
-          }
-        }, label);
-
-        const rangeBtn = (minM, maxM, label) => mk('button', {
-          style: { flex: 1, padding: '5px', background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155', borderRadius: '5px', cursor: 'pointer', fontFamily: 'monospace', fontSize: '11px' },
-          onclick: () => this.setKeyRange(minM, maxM)
-        }, label);
-
-        const perfCtrl = typeof PianoPerformanceKit !== 'undefined' ? PianoPerformanceKit.fromPiano3D(this) : null;
-        const keyCmdChk = mk('input', {
-          type: 'checkbox',
-          checked: Boolean(perfCtrl?.isKeyCommandsEnabled?.()),
-          onchange: (e) => {
-            perfCtrl?.setKeyCommandsEnabled?.(e.target.checked);
-          }
-        });
-
-        const panel = mk('div', {
-          style: { display: 'flex', flexDirection: 'column', gap: '9px', fontFamily: 'monospace', fontSize: '12px', color: '#e2e8f0' }
-        }, [
-          mk('div', { style: { fontWeight: 'bold', color: '#94a3b8' } }, 'Soundfont Audio'),
-          mk('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
-            mk('label', { style: { display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', flexShrink: '0' } }, [
-              mk('input', {
-                type: 'checkbox', checked: this.audioEnabled !== false,
-                onchange: (e) => this.setAudioEnabled(e.target.checked)
-              }),
-              '🔊'
-            ]),
-            instSelect
-          ]),
-          mk('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' } }, [
-            mk('label', { style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' } }, [
-              keyCmdChk,
-              '⌨️ Aardvark Key Commands'
-            ]),
-            mk('button', {
-              style: { padding: '2px 7px', background: '#1e293b', color: '#38bdf8', border: '1px solid #334155', borderRadius: '4px', cursor: 'pointer', fontSize: '11px' },
-              onclick: () => typeof PianoPerformanceKit !== 'undefined' && PianoPerformanceKit.showShortcutsDialog(this._keyCommandsScope)
-            }, '?')
-          ]),
-          mk('div', { style: { fontWeight: 'bold', color: '#94a3b8' } }, 'Case Style'),
-          mk('div', { style: { display: 'flex', gap: '5px' } }, [
-            styleBtn('wood', 'Walnut'),
-            styleBtn('flat', 'Flat'),
-            styleBtn('dark', 'Dark'),
-            styleBtn('none', 'Floating')
-          ]),
-          mk('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' } }, [
-            mk('input', {
-              type: 'checkbox', checked: this.rainbowKeys,
-              onchange: (e) => this.setRainbowKeys(e.target.checked)
-            }),
-            '🌈 GlowTunes Rainbow Keys'
-          ]),
-          mk('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' } }, [
-            mk('input', {
-              type: 'checkbox', checked: this.fallingNotes ? this.fallingNotes.enabled : true,
-              onchange: (e) => this.fallingNotes?.setEnabled(e.target.checked)
-            }),
-            '✨ Hologram Falling Notes'
-          ]),
-          mk('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [
-            mk('span', {}, 'Note Time Scale:'),
-            scaleLabel
-          ]),
-          scaleSlider,
-          mk('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [
-            mk('span', {}, 'Hologram Height:'),
-            heightLabel
-          ]),
-          heightSlider,
-          mk('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [
-            mk('span', {}, 'Flow Angle:'),
-            angleLabel
-          ]),
-          angleSlider,
-          mk('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [
-            mk('span', {}, 'White Key Depth:'),
-            depthLabel
-          ]),
-          depthSlider,
-          mk('div', { style: { fontWeight: 'bold', color: '#94a3b8' } }, 'Keyboard Span'),
-          mk('div', { style: { display: 'flex', gap: '6px' } }, [
-            rangeBtn(48, 84, '37'),
-            rangeBtn(36, 84, '49'),
-            rangeBtn(36, 96, '61'),
-            rangeBtn(21, 108, '88')
-          ]),
-          mk('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' } }, [
-            mk('input', {
-              type: 'checkbox', checked: this.showLegs,
-              onchange: (e) => this.setLegsVisible(e.target.checked)
-            }),
-            'Include Walnut Stand'
-          ]),
-          mk('div', { style: { display: 'flex', gap: '6px' } }, [
-            mk('button', {
-              style: { flex: 1, padding: '7px', background: '#238636', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontFamily: 'monospace' },
-              onclick: () => this.playDemo()
-            }, '🎹 Demo'),
-            mk('button', {
-              style: { flex: 1, padding: '7px', background: '#0e7490', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontFamily: 'monospace' },
-              onclick: () => this.toggleHologramProjector()
-            }, '🔮 Rail')
-          ]),
-          mk('button', {
-            style: { width: '100%', padding: '7px', background: '#0f766e', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontFamily: 'monospace' },
-            onclick: () => {
-              if (typeof PianoPerformanceKit !== 'undefined') {
-                PianoPerformanceKit.openToolbarDialog(PianoPerformanceKit.fromPiano3D(this), this, { env: env || this._env });
-              }
+          const shouldBeOn = new Set();
+          for (const n of this._demoState.notes) {
+            if (n.startMs <= nowMs && n.endMs > nowMs) {
+              shouldBeOn.add(n.mc);
             }
-          }, '🎛️ Performance Toolbar & Chords'),
-          mk('button', {
-            style: { width: '100%', padding: '7px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontFamily: 'monospace' },
-            onclick: () => this.openGlowTunesDialog(env)
-          }, '📺 YouTube Play-Along & Audio'),
-          mk('button', {
-            style: { width: '100%', padding: '7px', background: '#7c3aed', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontFamily: 'monospace' },
-            onclick: () => this.openGlbLabDialog(env || this._env)
-          }, '🔬 GLB Lab (Drop / Analyze .glb)')
-        ]);
+          }
 
-        if (typeof UITools !== 'undefined' && UITools.makeDialog) {
-          return UITools.makeDialog({
-            title: '🎹 Wood Keyboard Controls',
-            width: '320px',
-            contentElement: panel,
-            env
-          });
+          for (const mc of this._demoState.activeNotes) {
+            if (!shouldBeOn.has(mc)) {
+              this.toggleNoteDisplay(mc, false);
+              if (typeof this.noteOff === 'function') this.noteOff(mc, 0);
+              this._demoState.activeNotes.delete(mc);
+            }
+          }
+          for (const mc of shouldBeOn) {
+            if (!this._demoState.activeNotes.has(mc)) {
+              this.toggleNoteDisplay(mc, true);
+              if (typeof this.noteOn === 'function') this.noteOn(mc, 96, 0);
+              this._demoState.activeNotes.add(mc);
+            }
+          }
+
+          if (this.fallingNotes) {
+            this.fallingNotes.update(nowMs, safeDt);
+          }
+
+          if (nowMs >= this._demoState.endMs) {
+            this.stopDemo();
+          }
+          return;
         }
-        return panel;
+
+        if (this.fallingNotes && this._glowBridge && this._glowBridge.videoPlayer && this._glowBridge.videoPlayer.isReady) {
+          try {
+            const acc = this._glowBridge.videoPlayer.getAccurateTime();
+            if (acc && Number.isFinite(acc.time)) {
+              this.fallingNotes.update(acc.time * 1000, safeDt);
+            }
+          } catch (e) {}
+        }
+      }
+  openControlsDialog(env = null) {
+        return this.openStudioDialog(env || this._env, 'piano3d');
       }
 
   dispose() {
@@ -569,6 +411,14 @@ class Piano3DAsset {
         if (this.hologramProjector) {
           this.hologramProjector.dispose();
           this.hologramProjector = null;
+        }
+        if (this.effects) {
+          this.effects.dispose();
+          this.effects = null;
+        }
+        if (this.fallingNotes) {
+          this.fallingNotes.dispose();
+          this.fallingNotes = null;
         }
         this.turnOffAllNotes();
         if (this.caseGroup) this._disposeObject(this.caseGroup);
@@ -633,41 +483,43 @@ class Piano3DAsset {
       mounted.openControlsDialog(env);
       return mounted;
     }
-  _initSceneObjects() {
-    if (this.root || !this.THREE) return;
-    this.root = new this.THREE.Group();
-    this.root.name = 'ElectronicPiano3D';
-    this.innerGroup = new this.THREE.Group();
-    this.innerGroup.name = 'PianoInner';
-    this.keybedGroup = new this.THREE.Group();
-    this.keybedGroup.name = 'PianoKeybed';
-    this.innerGroup.add(this.keybedGroup);
-    this.root.add(this.innerGroup);
-    this._initKeybed();
-    this._rebuild();
-    if (typeof FallingNotes3D !== 'undefined') {
-      this.fallingNotes = new FallingNotes3D(this, { enabled: true });
-    }
-  }
-  setRainbowKeys(on) {
-    this.rainbowKeys = Boolean(on);
-    if (this.visuals && typeof this.visuals.setRainbowWhiteKeys === 'function') {
-      this.visuals.setRainbowWhiteKeys(this.rainbowKeys);
-    }
-    return this.rainbowKeys;
-  }
 
+  _initSceneObjects() {
+        if (this.root || !this.THREE) return;
+        this.root = new this.THREE.Group();
+        this.root.name = 'ElectronicPiano3D';
+        this.innerGroup = new this.THREE.Group();
+        this.innerGroup.name = 'PianoInner';
+        this.keybedGroup = new this.THREE.Group();
+        this.keybedGroup.name = 'PianoKeybed';
+        this.innerGroup.add(this.keybedGroup);
+        this.root.add(this.innerGroup);
+        this._initKeybed();
+        this._rebuild();
+        if (typeof FallingNotes3D !== 'undefined') {
+          this.fallingNotes = new FallingNotes3D(this, { enabled: true });
+        }
+        if (typeof PianoEffects3D !== 'undefined') {
+          this.effects = new PianoEffects3D(this, { mode: 'all', intensity: 1.0 });
+        }
+      }
+  setRainbowKeys(on) {
+        this.rainbowKeys = Boolean(on);
+        if (this.visuals && typeof this.visuals.setRainbowWhiteKeys === 'function') {
+          this.visuals.setRainbowWhiteKeys(this.rainbowKeys);
+        }
+        this._perfCtrl?._emit?.();
+        return this.rainbowKeys;
+      }
   toggleRainbowKeys() {
     return this.setRainbowKeys(!this.rainbowKeys);
   }
 
   openGlowTunesDialog(env = null, initialMode = null) {
-      if (typeof GlowTunesBridge === 'undefined') return null;
-      if (!this._glowBridge) {
-        this._glowBridge = new GlowTunesBridge(this);
+        return this.openStudioDialog(env || this._env, 'playlists', {
+          initialMode: initialMode || undefined
+        });
       }
-      return this._glowBridge.openDialog(env || this._env, initialMode);
-    }
   static _setupViewportGlbDrop(container, mounted, env = null) {
       if (!container || container._pianoGlbDropBound) return;
       container._pianoGlbDropBound = true;
@@ -1096,14 +948,271 @@ class Piano3DAsset {
       }
     }
 
-  setFlowAngleDeg(deg, autoFlatCase = false) {
-      const val = this.fallingNotes ? this.fallingNotes.setFlowAngleDeg(deg) : Number(deg) || 0;
-      // If going horizontal on a raised wood/dark case and caller asks for unobstructed view, switch to 'flat'
-      if (autoFlatCase && val >= 55 && !this._glbFitConfig && (this.caseStyle === 'wood' || this.caseStyle === 'dark')) {
-        this.setCaseStyle('flat');
+  setFlowAngleDeg(deg, immediate = false) {
+        const val = this.fallingNotes ? this.fallingNotes.setFlowAngleDeg(deg) : Math.max(0, Math.min(90, Number(deg) || 0));
+        this._targetRearClearance = this._computeTargetClearance(val);
+        if (immediate) {
+          this._applyRearClearance(this._targetRearClearance);
+        }
+        return val;
       }
-      return val;
-    }
+
+  openStudioDialog(env = null, initialTab = 'playlists', opts = {}) {
+        if (typeof PianoPerformanceKit === 'undefined') return null;
+        if (!this._glowBridge && typeof GlowTunesBridge !== 'undefined') {
+          this._glowBridge = new GlowTunesBridge(this);
+        }
+        const ctrl = PianoPerformanceKit.fromPiano3D(this);
+        return PianoPerformanceKit.openStudioDialog(ctrl, this, {
+          env: env || this._env,
+          initialTab,
+          ...opts
+        });
+      }
+  _computeLocalBox(objs) {
+        const THREE = this.THREE;
+        const box = new THREE.Box3();
+        const tmpBox = new THREE.Box3();
+        const localMat = new THREE.Matrix4();
+        const chain = [];
+
+        const accumulate = (rootObj) => {
+          if (!rootObj) return;
+          rootObj.traverse((node) => {
+            if (!node.isMesh || !node.geometry) return;
+            if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
+            const gb = node.geometry.boundingBox;
+            if (!gb || gb.isEmpty()) return;
+
+            chain.length = 0;
+            let cur = node;
+            while (cur && cur !== this.innerGroup) {
+              cur.updateMatrix();
+              chain.push(cur.matrix);
+              cur = cur.parent;
+            }
+            localMat.identity();
+            for (let i = chain.length - 1; i >= 0; i--) {
+              localMat.multiply(chain[i]);
+            }
+            tmpBox.copy(gb).applyMatrix4(localMat);
+            box.union(tmpBox);
+          });
+        };
+
+        for (const obj of objs) accumulate(obj);
+        return box;
+      }
+
+  _computeTargetClearance(angleDeg) {
+        const deg = Math.max(0, Math.min(90, Number(angleDeg) || 0));
+        if (deg <= 10) return 0;
+        if (deg >= 42) return 1;
+        return (deg - 10) / 32;
+      }
+
+  _applyRearClearance(t) {
+        const clamped = Math.max(0, Math.min(1, Number(t) || 0));
+        this._rearClearance = clamped;
+        if (this.caseGroup && typeof KeyboardCase3D !== 'undefined' && typeof KeyboardCase3D.setRearClearance === 'function') {
+          KeyboardCase3D.setRearClearance(this.caseGroup, clamped);
+        }
+        if (this.hologramProjector && typeof this.hologramProjector.setRearClearance === 'function') {
+          this.hologramProjector.setRearClearance(clamped);
+        }
+        if (this._mountedGlbCase && this._glbFitConfig) {
+          this._applyGlbCorridorClearance(clamped);
+        }
+      }
+  _applyGlbCorridorClearance(t) {
+        const glb = this._mountedGlbCase;
+        const slot = this._glbFitConfig;
+        if (!glb || !slot || !this.THREE) return;
+
+        // Upright piano explicitly keeps its solid classic cabinet un-flattened
+        if (this._glbCaseStyleId === 'upright' || this._glbSmartFlatten === false) {
+          return;
+        }
+
+        // Prefer crisp UV-preserving motorized vertex flattening + knob retraction (Red Baron Steampunk!)
+        if (this._glbFlattenState && typeof GlbInspectorKit !== 'undefined') {
+          GlbInspectorKit.applyMorphableCorridorFlatten(this._glbFlattenState, t);
+          return;
+        }
+
+        const THREE = this.THREE;
+        const whiteTopY = slot.min[1] + (slot.travelClearance !== undefined ? slot.travelClearance : 0.022);
+        const minX = slot.min[0] - 0.02;
+        const maxX = slot.max[0] + 0.02;
+        const backZ = slot.min[2] + 0.015;
+
+        const invRoot = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
+        const tmpMat = new THREE.Matrix4();
+        const tmpBox = new THREE.Box3();
+        this.root.updateMatrixWorld(true);
+
+        glb.traverse((node) => {
+          if (!node.isMesh || !node.geometry) return;
+          const role = node.userData?.pianoRole || '';
+          if (role === 'pedals' || role === 'stand_legs' || role === 'keybed_apron') return;
+
+          if (node.userData._corridorBlocking === undefined) {
+            if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
+            if (!node.geometry.boundingBox) return;
+            tmpBox.copy(node.geometry.boundingBox);
+            tmpMat.multiplyMatrices(invRoot, node.matrixWorld);
+            tmpBox.applyMatrix4(tmpMat);
+
+            const overlapsX = tmpBox.max.x > minX && tmpBox.min.x < maxX;
+            const aboveKeys = tmpBox.max.y > whiteTopY + 0.015;
+            const behindKeys = tmpBox.min.z < backZ;
+            node.userData._corridorBlocking = Boolean(overlapsX && aboveKeys && behindKeys);
+          }
+
+          if (!node.userData._corridorBlocking) return;
+
+          const mats = Array.isArray(node.material) ? node.material : [node.material];
+          if (!node.userData._origClearanceState) {
+            node.userData._origClearanceState = mats.map(m => ({
+              transparent: Boolean(m?.transparent),
+              opacity: m?.opacity !== undefined ? m.opacity : 1,
+              depthWrite: m?.depthWrite !== undefined ? m.depthWrite : true
+            }));
+          }
+
+          const origList = node.userData._origClearanceState;
+          mats.forEach((m, idx) => {
+            if (!m) return;
+            const orig = origList[idx] || { transparent: false, opacity: 1, depthWrite: true };
+            if (t <= 0.02) {
+              m.transparent = orig.transparent;
+              m.opacity = orig.opacity;
+              m.depthWrite = orig.depthWrite;
+              node.visible = true;
+            } else {
+              m.transparent = true;
+              m.opacity = Math.max(0.08, orig.opacity * (1 - t * 0.88));
+              m.depthWrite = t < 0.35 ? orig.depthWrite : false;
+              node.visible = t < 0.96;
+            }
+            m.needsUpdate = true;
+          });
+        });
+      }
+  createUIPiece(pieceId = 'studio', opts = {}) {
+        if (typeof PianoPerformanceKit === 'undefined') return null;
+        if (!this._glowBridge && typeof GlowTunesBridge !== 'undefined') {
+          this._glowBridge = new GlowTunesBridge(this);
+        }
+        const ctrl = PianoPerformanceKit.fromPiano3D(this);
+        return PianoPerformanceKit.createUIPiece(pieceId, ctrl, {
+          pianoAsset: this,
+          env: opts.env || this._env,
+          ...opts
+        });
+      }
+
+  setFxMode(mode) {
+        if (!this.effects && typeof PianoEffects3D !== 'undefined' && this.innerGroup) {
+          this.effects = new PianoEffects3D(this, { mode });
+        }
+        const next = this.effects ? this.effects.setMode(mode) : 'off';
+        this._perfCtrl?._emit?.();
+        return next;
+      }
+
+  setFxIntensity(val) {
+        const next = this.effects ? this.effects.setIntensity(val) : 1.0;
+        this._perfCtrl?._emit?.();
+        return next;
+      }
+
+  static BUILTIN_GLB_CASES = {
+        steampunk: {
+          id: 'steampunk',
+          label: 'Steampunk Red Baron',
+          url: 'WorkshopAssets/3dFiles/cleanSteampunkPiano.glb',
+          smartFlatten: true
+        },
+        upright: {
+          id: 'upright',
+          label: 'Classic Upright',
+          url: 'WorkshopAssets/3dFiles/cleanUprightPiano.glb',
+          smartFlatten: false
+        }
+      };
+
+  async loadBuiltinGlbCase(presetId = 'steampunk') {
+        const spec = Piano3DAsset.BUILTIN_GLB_CASES[presetId];
+        if (!spec) return null;
+
+        // Ensure GLTFLoader & GlbQueryTools/GlbInspectorKit are ready
+        const resolve = (p) => (typeof ThreeJSLoader !== 'undefined' ? ThreeJSLoader.resolveAppUrl(p) : `/${p}`);
+        if (typeof ThreeJSLoader !== 'undefined') {
+          if (typeof GlbQueryTools === 'undefined') {
+            await ThreeJSLoader.loadGlobal('GlbQueryTools', resolve('Piano3D/src/GlbQueryTools.js'), { optional: true });
+          }
+          if (typeof GlbInspectorKit === 'undefined') {
+            await ThreeJSLoader.loadGlobal('GlbInspectorKit', resolve('Library/GlbInspectorKit.js'), { optional: true });
+          }
+        }
+
+        const loader = this._app?.loaders?.gltf || (this._app?.modules?.GLTFLoader ? new this._app.modules.GLTFLoader() : (globalThis.GLTFLoader ? new globalThis.GLTFLoader() : null));
+        if (!loader) {
+          console.warn('[Piano3DAsset] No GLTFLoader available to load', spec.url);
+          return null;
+        }
+        if (typeof ThreeJSLoader !== 'undefined' && ThreeJSLoader.ensureDraco) {
+          await ThreeJSLoader.ensureDraco(loader, this._app);
+        }
+
+        // Save procedural settings before entering GLB mode so switching back restores cleanly
+        if (!this._savedProceduralState) {
+          this._savedProceduralState = {
+            minMidi: this.minMidi,
+            maxMidi: this.maxMidi,
+            whiteKeyHeight: this.dimensions.whiteKeyHeight,
+            whiteKeyLengthExtension: this.dimensions.whiteKeyLengthExtension
+          };
+        }
+
+        const url = resolve(spec.url);
+        this._loadingGlbStyle = presetId;
+        try {
+          const gltf = await new Promise((res, rej) => loader.load(url, res, undefined, rej));
+          if (this._loadingGlbStyle !== presetId) return null; // User switched style while loading
+          const gltfScene = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+          if (!gltfScene) return null;
+
+          this._glbCaseStyleId = presetId;
+          this._glbSmartFlatten = Boolean(spec.smartFlatten);
+          this._glbFlattenState = null;
+
+          this.mountStandardGlbCase(gltfScene, { mountInRoot: true });
+          this.caseStyle = presetId;
+
+          // Prepare UV-preserving motorized corridor flattening for Steampunk Red Baron (skip for Upright)
+          if (this._glbSmartFlatten && this._glbFitConfig && typeof GlbInspectorKit !== 'undefined') {
+            this._glbFlattenState = GlbInspectorKit.prepareMorphableCorridorFlatten(
+              this.THREE,
+              gltfScene,
+              this._glbFitConfig,
+              { insetX: 0.005, shoulderWidth: 0.024, backZMargin: 0.022 }
+            );
+            if (this._rearClearance > 0.01) {
+              GlbInspectorKit.applyMorphableCorridorFlatten(this._glbFlattenState, this._rearClearance);
+            }
+          }
+
+          this._perfCtrl?._emit?.();
+          return gltfScene;
+        } catch (err) {
+          console.error('[Piano3DAsset] Failed to load built-in GLB case:', spec.url, err);
+          return null;
+        } finally {
+          if (this._loadingGlbStyle === presetId) this._loadingGlbStyle = null;
+        }
+      }
 }
 
 globalThis.Piano3DAsset = Piano3DAsset;

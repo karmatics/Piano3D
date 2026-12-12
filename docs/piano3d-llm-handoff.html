@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Piano3D &amp; GlowTunes — LLM Context &amp; Architecture Handoff</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b101b; color: #e2e8f0; margin: 24px auto; max-width: 980px; line-height: 1.5; padding: 0 16px; }
+    h1, h2, h3 { color: #38bdf8; }
+    code, pre { background: #111827; color: #a5f3fc; border: 1px solid #1e293b; border-radius: 6px; font-family: ui-monospace, monospace; }
+    code { padding: 1px 5px; font-size: 0.92em; }
+    pre { padding: 10px 12px; overflow-x: auto; font-size: 12.5px; }
+    .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 14px 18px; margin: 14px 0; }
+    .warn { border-color: #f59e0b; background: #1c1507; }
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #1e293b; color: #7dd3fc; margin-right: 6px; }
+    table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
+    th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid #1e293b; vertical-align: top; }
+    th { color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <h1>Piano3D &amp; GlowTunes — Architectural Handoff for Deep 3D / GLB Work</h1>
+  <p>This dossier summarizes the verified cross-project architecture so a larger LLM can focus immediately on the tricky 3D geometry, GLB cleanup, selective mirroring, wood-grain material transfer, and horizontal note-highway clearance without re-scanning the entire workspace.</p>
+
+  <div class="card warn">
+    <h3>Immediate Prerequisites &amp; Warnings</h3>
+    <ul>
+      <li><strong>Truncated File Found:</strong> <code>Piano3D/src/HologramProjector3D.js</code> is currently only 61 lines on disk — it contains <code>constructor()</code>, <code>_applyPose()</code>, and <code>setBeamHeight()</code>, while <code>_build()</code>, <code>toggle()</code>, <code>setDeployed()</code>, <code>update()</code>, and <code>dispose()</code> are missing even though <code>constructor()</code> and <code>Piano3DAsset</code> call them.</li>
+      <li><strong>No Piano GLBs Inside Workspace:</strong> Workspace scan found <code>assets/models/{guitar,microphone,officechair}.glb</code>, <code>Portal/assets/models/{ferrari,entrega-1.0-dremel}.glb</code>, and <code>human/{Xbot,robot}.glb</code>. Cleaned piano <code>.glb</code> files are currently external (dropped via browser into <code>GlbLab3D</code> / <code>LunoGlbLab</code>).</li>
+      <li><strong>Shared Keybed Contract:</strong> <code>Piano3D</code> does NOT duplicate key geometry — it loads <code>../AardvarkPlaylist/piano3d/utils/GeometryUtils3d.js</code>, <code>KeyGeometry.js</code>, and <code>KeyVisuals.js</code>. Never break those APIs without checking <code>AardvarkPlaylist/piano3d/Piano3DApp.js</code>.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>1. Recommended Context Bundles (Luno Visibility Sets)</h2>
+    <p>When starting a session with the larger model, pair this file with the matching visibility set in <code>Piano3D/luno.json</code> and pull cross-project files on demand via <code>application/luno-request</code>:</p>
+    <ul>
+      <li><span class="tag">glb-and-3d-geometry</span> <code>Piano3D/src/{KeyboardCase3D,GlbQueryTools,GlbLab3D,FallingNotes3D,Piano3DAsset,HologramProjector3D}.js</code> + <code>Piano3D/docs/piano3d-llm-handoff.html</code>. Pull <code>AardvarkPlaylist/piano3d/KeyGeometry.js</code> &amp; <code>KeyVisuals.js</code> on demand if modifying key skirts/pivots.</li>
+      <li><span class="tag">playalong-and-ui</span> <code>Piano3D/src/{GlowTunesBridge,FallingNotes3D,Piano3DAsset}.js</code> + <code>Library/{VideoPlayer,PianoPerformanceKit}.js</code>. Pull <code>AardvarkPlaylist/glowtunes/js/{Synchronizer,GlowTunesPlayer,VideoEventQueue,SmartArpController}.js</code> on demand.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>2. Tricky 3D / GLB Problems &amp; Current Implementation Details</h2>
+
+    <h3>A. Selective Programmatic Mirroring (Current Bug / Limitation)</h3>
+    <ul>
+      <li><strong>Where it lives:</strong> <code>GlbQueryTools.detectMirrorPairs(records, tol = 0.015)</code>, <code>buildCleanExportScene()</code>, <code>reassembleMirrors(THREE, rootObj)</code>, and <code>flipGeometryWinding(geo)</code> in <code>Piano3D/src/GlbQueryTools.js</code>.</li>
+      <li><strong>Current behavior:</strong> Any two visible meshes with opposite X centers (<code>|L.x + R.x| &lt; tol</code>), matching Y/Z centers, matching bounding sizes, and <code>|L.tris - R.tris| &lt;= 2</code> are collapsed into a single <code>_MirrorX</code> mesh (<code>userData.mirrorX = true</code>), then cloned &amp; X-negated on load.</li>
+      <li><strong>What needs fixing:</strong> Users only want mirroring for genuinely symmetric repeatable sub-parts (e.g., a single leg, side pedal, or symmetric cheek/bracket), <strong>not</strong> large cabinet walls/sides or parts whose grain, openings, or back clearance differ asymmetrically. Moreover, <code>buildCleanExportScene()</code> currently merges buckets by architectural classification (<code>classifyArchitecturalPart</code>), which can collapse parts before or inconsistently with selective mirror tagging.</li>
+      <li><strong>Target design:</strong> Explicit per-part mirror policy (<code>mirrorX</code> opt-in / role whitelist like <code>stand_legs</code>, symmetric brackets, outer pedals; exclude <code>Case_SideWall</code>, <code>Case_Cabinet</code>, asymmetric trim), preserve per-part local origin/pivot so legs/hardware mirror cleanly around X=0 or a declared pivot, and handle non-uniform scale / winding safely.</li>
+    </ul>
+
+    <h3>B. Horizontal Note Flow (90&deg;) &amp; Back-of-Piano Clearance</h3>
+    <ul>
+      <li><strong>Where it lives:</strong> <code>FallingNotes3D.js</code> (<code>_applyFlowTransform()</code>, <code>refreshKeyCache()</code>, <code>update()</code>) and <code>KeyboardCase3D.js</code> (<code>_computeDims()</code>, <code>_buildChassis()</code>, <code>_buildFlatChassis()</code>, <code>_buildEndCheeks()</code>).</li>
+      <li><strong>Geometry anchor:</strong> <code>FallingNotes3D</code> positions <code>this.flowGroup</code> at <code>(0, sp.whiteTopY, sp.whiteBackZ)</code> and rotates X by <code>-flowAngleDeg</code>. At <code>0&deg;</code>, notes rise vertically along <code>+Y</code>. At <code>90&deg;</code>, notes travel horizontally along <code>-Z &rarr; +Z</code> right at <code>whiteTopY</code> (white flat ribbons) and <code>playBlackHeight</code> (thick black boxes), with <code>penetrationLocal = 0</code> at <code>90&deg;</code>.</li>
+      <li><strong>The problem:</strong>
+        <ul>
+          <li>In <code>KeyboardCase3D</code>, <code>style: 'wood'</code> / <code>'dark'</code> builds a raised <code>RearWoodDeck</code> and tall sculpted cheeks (<code>deckTopY = keyTopY + kbD * 0.13</code>) directly behind <code>whiteBackZ</code>, blocking horizontal notes. Currently <code>setFlowAngleDeg(deg, true)</code> works around this by switching to <code>'flat'</code>, which removes the rear upper cabinet entirely.</li>
+          <li>In imported upright/grand GLBs (handled via <code>GlbLab3D</code> / <code>GlbQueryTools</code>), the upper front panel, fallboard, lid, and back panel block the entire horizontal highway behind the keys unless the back/upper body is opened, recessed, lowered below <code>whiteTopY</code>, or split into an openable/translucent bridge.</li>
+        </ul>
+      </li>
+      <li><strong>Target design:</strong> Parameterized back-clearance / open-throat mode for both procedural <code>KeyboardCase3D</code> (keep walnut look while parting/lowering/hinging the rear deck or creating a clean pass-through slot above <code>whiteTopY</code>) and imported GLBs (detect meshes intersecting the horizontal corridor <code>[keyMinX..keyMaxX, whiteTopY..whiteTopY+clearance, z &lt;= whiteBackZ]</code> and reshape/split/hinge/recess them cleanly).</li>
+    </ul>
+
+    <h3>C. Applying Procedural Walnut Wood Grain to Any GLB Mesh</h3>
+    <ul>
+      <li><strong>Where it lives:</strong> <code>KeyboardCase3D.makeProceduralWalnutMaterial(THREE, grainAxis, scaleRef, boardSeed, overrides)</code>, <code>GlbLab3D.applyWalnutWoodToVisibleParts()</code>, and <code>Piano3DAsset.applyCaseColorTheme('walnut')</code>.</li>
+      <li><strong>How the shader works:</strong> Uses object-space <code>vWoodPos = position</code> and <code>vWoodNormal = normal</code> in <code>onBeforeCompile</code>, computing face grain vs. cross-cut end grain via <code>dot(normalize(vWoodNormal), normalize(uWoodAxis))</code>.</li>
+      <li><strong>Why GLBs can look off compared to procedural boards:</strong> Imported GLBs may have baked node transforms, non-unit scales, rotated local axes, or merged meshes containing multiple boards with different grain directions. Normalization (baking scale or computing world-space / oriented-box principal axis + per-mesh <code>scaleRef</code> calibrated to physical meters vs. keybed units) is needed so ring scale (<code>uWoodInvScale</code>) and grain direction stay consistent across both procedural (~6.0 keybed units) and GLB (~0.14m normalized) parts.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>3. Cross-Project Integration Map</h2>
+    <table>
+      <thead>
+        <tr><th>System</th><th>Key Files</th><th>Role / Coupling</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Piano3D Core</strong></td>
+          <td><code>Piano3D/src/{Piano3DAsset,KeyboardCase3D,FallingNotes3D,HologramProjector3D,GlbLab3D,GlbQueryTools,GlowTunesBridge}.js</code></td>
+          <td>Dual-mode 3D keyboard asset (standalone &amp; <code>mountInto</code>), procedural walnut case, GLB lab, 3D falling notes, YouTube 3-mode host (<code>window</code>/<code>monitor</code>/<code>stage</code>).</td>
+        </tr>
+        <tr>
+          <td><strong>Shared Key Geometry</strong></td>
+          <td><code>AardvarkPlaylist/piano3d/{KeyGeometry,KeyVisuals,utils/GeometryUtils3d}.js</code></td>
+          <td>Shared 3D key bevel/skirt geometry &amp; press materials. Also driven by <code>AardvarkPlaylist/piano3d/Piano3DApp.js</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Shared UI &amp; Perf Kit</strong></td>
+          <td><code>Library/PianoPerformanceKit.js</code>, <code>Library/KeyCommandHandler.js</code>, <code>Library/UITools.js</code></td>
+          <td>Shared video bar, chord-split / SmartArp panel, 3D piano sliders, and key-command scope. Target home for unified UI decoupled from <code>AardvarkPlaylist/js/ui/*</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>AardvarkPlaylist</strong></td>
+          <td><code>AardvarkPlaylist/js/{YouTubePlayer,PlaybackController,PianoRollController,Playlist,PlaylistFormat}.js</code>, <code>js/ui/{HeaderControlsUI,LeftPanelUI,SettingsDialogUI,PlaylistSelectorUI,ViewportManager}.js</code>, <code>glowtunes/js/{GlowTunesPlayer,Synchronizer,VideoEventQueue,SmartArpController,EventHandlers}.js</code></td>
+          <td>Full YouTube playlist + editor + co-op app. Contains duplicate/monolithic UI code to refactor into dialog/container shells around <code>Piano3D</code> / <code>PianoPerformanceKit</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Video &amp; Pre-Roll Ads</strong></td>
+          <td><code>Library/VideoPlayer.js</code> (792L), <code>AardvarkPlaylist/glowtunes/js/Synchronizer.js</code></td>
+          <td><code>VideoPlayer</code> wraps YT IFrame API and HTML5 video; currently emits <code>'play'</code> on <code>YT.PlayerState.PLAYING</code> without filtering YouTube pre-roll ad playback.</td>
+        </tr>
+        <tr>
+          <td><strong>Workshop</strong></td>
+          <td><code>Workshop/{CyberpunkWorkshop,WorkshopSidebarUI,WorkshopRaycaster}.js</code>, <code>WorkshopAssets/{ExternalAssetAdapters,StudioMonitor3D,AssetCatalog}.js</code></td>
+          <td>Mounts <code>electronic_piano_3d</code> and <code>studio_monitor_3d</code> (CSS3D YouTube projection target). Future scripted demo / camera fly-around host.</td>
+        </tr>
+        <tr>
+          <td><strong>Guess The Note</strong></td>
+          <td><code>guessTheNoteGame/js/{GuessTheNoteGame,Piano,GameBox}.js</code>, <code>Library/{GraphicPiano,GlowPiano}.js</code></td>
+          <td>Ear-training &amp; staff-reading game currently bound to 2D SVG <code>Piano.js</code> interface; ready for a 3D adapter sharing <code>Piano3DAsset</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Playlists &amp; Rolls</strong></td>
+          <td><code>playlists/{pianoSongs,robsMixTape,kidsPianoSongs}.txt</code>, <code>pianorolls/*.txt</code></td>
+          <td>Pipe-delimited playlist format (<code>ID Title | k=v,...</code> parsed by <code>PlaylistFormat.js</code>) and VEQ pianoroll files.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>
