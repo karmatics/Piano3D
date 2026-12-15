@@ -28,6 +28,8 @@
     "KeyCommandHandler.js",
     "UITools.js",
     "GlbInspectorKit.js",
+    "MidiInputHandler.js",
+    "MidiControlBridge.js",
     "PianoPerformanceKit.js",
     "ThreeJSLoader.js",
     "ScenePropKit.js",
@@ -73,6 +75,8 @@
       "library": [
         "Library/VideoPlayer.js",
         "Library/PianoPerformanceKit.js",
+        "Library/MidiInputHandler.js",
+        "Library/MidiControlBridge.js",
         "Library/GlbInspectorKit.js",
         "Library/KeyCommandHandler.js:public"
       ],
