@@ -26,56 +26,63 @@ class GlowTunesBridge {
   static _depsLoaded = false;
 
   constructor(pianoAsset, opts = {}) {
-          this.piano = pianoAsset;
-          this.opts = opts || {};
-          this.videoPlayer = null;
-          this.synchronizer = null;
-          this.videoSlot = null;
-          this.statusEl = null;
-          this.dialog = null;
-          this.currentVideoId = '';
-          this.currentVeq = null;
-          this.autoplay = true;
-          this.instruments = null;
+      this.piano = pianoAsset;
+      this.opts = opts || {};
+      this.videoPlayer = null;
+      this.synchronizer = null;
+      this.videoSlot = null;
+      this.statusEl = null;
+      this.dialog = null;
+      this.currentVideoId = '';
+      this.currentVeq = null;
+      this.autoplay = true;
+      this.instruments = null;
 
-          // Zero-reload video host & 3-mode display state
-          this.displayMode = 'window'; // 'window' | 'monitor' | 'stage'
-          this._css3dViewport = null;
-          this._css3dCamera = null;
-          this._videoHost = null;
-          this._videoInner = null;
-          this._monitorBar = null;
-          this._stageVignette = null;
-          this._floatingHud = null;
-          this._hudEls = {};
-          this._modeBtns = {};
-          this._monitorScreenMesh = null;
-          this._stageSaved = null;
+      // Zero-reload video host & 3-mode display state
+      this.displayMode = 'window'; // 'window' | 'monitor' | 'stage'
+      this._css3dViewport = null;
+      this._css3dCamera = null;
+      this._videoHost = null;
+      this._videoInner = null;
+      this._monitorBar = null;
+      this._stageVignette = null;
+      this._floatingHud = null;
+      this._hudEls = {};
+      this._hudSyncTimer = null;
+      this._hudScrubbing = false;
+      this._modeBtns = {};
+      this._monitorScreenMesh = null;
+      this._stageSaved = null;
 
-          // Monitor & Stage interaction / occlusion state
-          this.monitorInteractive = true;
-          this.stageInteractive = false;
-          this._canvasDragging = false;
-          this._canvasDragBound = false;
-          this._lastOcclusionCheck = 0;
-          this._monitorOccluded = false;
-          this._occRaycaster = null;
+      // Monitor & Stage interaction / occlusion state
+      this.monitorInteractive = true;
+      this.stageInteractive = false;
+      this._canvasDragging = false;
+      this._canvasDragBound = false;
+      this._lastOcclusionCheck = 0;
+      this._monitorOccluded = false;
+      this._occRaycaster = null;
 
-          // Dramatic Stage Mode state & camera glide
-          this.stageKeepFloor = true;
-          this.stageKeepTree = true;
-          this.stageVideoBrightness = 0.72;
-          this._stageFloorGroup = null;
-          this._camAnim = null;
+      // Dramatic Stage Mode state — default clean: NO floor, NO circular glow disc, NO clutter
+      const prefs = (typeof PianoPerformanceKit !== 'undefined' && typeof PianoPerformanceKit.loadUserPrefs === 'function')
+        ? PianoPerformanceKit.loadUserPrefs()
+        : {};
+      this.stageFloorMode = ['off', 'glass', 'room'].includes(prefs.stageFloorMode) ? prefs.stageFloorMode : 'off';
+      this.stageKeepFloor = this.stageFloorMode !== 'off';
+      this.stageKeepTree = prefs.stageKeepTree !== undefined ? Boolean(prefs.stageKeepTree) : false;
+      this.stageKeepMidi = prefs.stageKeepMidi !== undefined ? Boolean(prefs.stageKeepMidi) : false;
+      this.stageVideoBrightness = prefs.stageVideoBrightness !== undefined ? Number(prefs.stageVideoBrightness) : 0.82;
+      this._stageFloorGroup = null;
+      this._camAnim = null;
 
-          // Reusable Three.js scratch math objects for 60fps CSS3D monitor projection
-          this._tmpMat4 = null;
-          this._tmpScaleMat = null;
-          this._tmpScreenPos = null;
-          this._tmpScreenNormal = null;
-          this._tmpCamToScreen = null;
-          this._tmpQuat = null;
-        }
+      // Reusable Three.js scratch math objects for 60fps CSS3D monitor projection
+      this._tmpMat4 = null;
+      this._tmpScaleMat = null;
+      this._tmpScreenPos = null;
+      this._tmpScreenNormal = null;
+      this._tmpCamToScreen = null;
+      this._tmpQuat = null;
+    }
   static extractVideoId(raw) {
     const s = String(raw || '').trim();
     const m = s.match(/(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*?[?&]v=)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
@@ -379,210 +386,223 @@ class GlowTunesBridge {
   }
 
   _enterStageVoidMode() {
-          if (this._stageSaved) return;
-          const app = this.piano?._app;
-          const THREE = this.piano?.THREE || app?.THREE || globalThis.THREE;
-          if (!app || !app.scene || !app.renderer || !THREE) return;
+      if (this._stageSaved) return;
+      const app = this.piano?._app;
+      const THREE = this.piano?.THREE || app?.THREE || globalThis.THREE;
+      if (!app || !app.scene || !app.renderer || !THREE) return;
 
-          const scene = app.scene;
-          const renderer = app.renderer;
-          const canvas = renderer.domElement;
+      const scene = app.scene;
+      const renderer = app.renderer;
+      const canvas = renderer.domElement;
 
-          if (this._liftAnim) {
-            for (const it of this._liftAnim.items) {
-              if (it.obj) {
-                it.obj.position.y = it.origY;
-                it.obj.visible = it.wasVis;
-              }
-            }
-            this._liftAnim = null;
-          }
-
-          let pianoKeepRoot = this.piano.root;
-          if (pianoKeepRoot.parent && pianoKeepRoot.parent.userData?.pianoInstance === this.piano) {
-            pianoKeepRoot = pianoKeepRoot.parent;
-          }
-
-          const { floorObjs, midiObjs, treeObjs } = this._findStageKeepGroups();
-
-          const keepExact = new Set([pianoKeepRoot, ...midiObjs, ...floorObjs, ...treeObjs]);
-          const ancestorContainers = new Set();
-          const addAncestors = (node) => {
-            let cur = node?.parent;
-            while (cur) {
-              ancestorContainers.add(cur);
-              cur = cur.parent;
-            }
-          };
-          keepExact.forEach(addAncestors);
-
-          const liftItems = [];
-          const gatherToLift = (parentObj) => {
-            if (!parentObj || !parentObj.children) return;
-            for (const child of parentObj.children) {
-              if (child.isLight) continue;
-              if (keepExact.has(child)) continue;
-              if (ancestorContainers.has(child)) {
-                gatherToLift(child);
-                continue;
-              }
-              const nm = String(child.name || child.userData?.roomPropId || '').toLowerCase();
-              let delay = 0.14;
-              if (/ceiling|skyline|hang|edison/.test(nm)) delay = 0.0;
-              else if (/wall|glass/.test(nm)) delay = 0.07;
-              else if (/furniture|prop|plant|fire|espresso|monitor|human|gear|machine/.test(nm)) delay = 0.16;
-
-              liftItems.push({
-                obj: child,
-                origY: child.position.y,
-                wasVis: child.visible,
-                delay,
-                liftHeight: 15.5
-              });
-            }
-          };
-          gatherToLift(scene);
-
-          const accentProps = treeObjs.map((obj) => {
-            const inst = obj.userData?.holoStandInstance || obj.userData?.holoTreeInstance;
-            return { obj, wasVis: obj.visible, wasEnabled: inst ? Boolean(inst.enabled) : null };
-          });
-          const floorSaved = floorObjs.map((obj) => ({ obj, wasVis: obj.visible }));
-
-          const prevClearColor = new THREE.Color();
-          renderer.getClearColor(prevClearColor);
-          const prevClearAlpha = renderer.getClearAlpha();
-
-          this._stageSaved = {
-            liftItems,
-            accentProps,
-            floorSaved,
-            sceneBg: scene.background,
-            sceneFog: scene.fog,
-            clearColor: prevClearColor,
-            clearAlpha: prevClearAlpha,
-            canvasPos: canvas.style.position,
-            canvasZ: canvas.style.zIndex,
-            canvasBg: canvas.style.background,
-            canvasPointerEvents: canvas.style.pointerEvents,
-            parentBg: canvas.parentElement ? canvas.parentElement.style.background : '',
-            camPos: app.camera ? app.camera.position.clone() : null,
-            ctrlTarget: app.controls ? app.controls.target.clone() : null
-          };
-
-          scene.background = null;
-          scene.fog = null;
-          renderer.setClearColor(0x000000, 0);
-          canvas.style.position = 'relative';
-          canvas.style.zIndex = '2';
-          canvas.style.background = 'transparent';
-          if (canvas.parentElement) canvas.parentElement.style.background = 'transparent';
-
-          this._liftAnim = {
-            dir: 'up',
-            elapsed: 0,
-            duration: 1.05,
-            items: liftItems
-          };
-
-          if (!this.stageFloorMode) {
-            this.stageFloorMode = floorObjs.length > 0 ? 'room' : 'glass';
-          }
-          this._buildStageFloor();
-          this._applyStageFloorMode();
-          this._applyStageSideProps();
-
-          if (app.camera && this.piano.root) {
-            this.piano.root.updateMatrixWorld(true);
-            const box = new THREE.Box3().setFromObject(this.piano.keybedGroup || this.piano.root);
-            if (!box.isEmpty()) {
-              const center = box.getCenter(new THREE.Vector3());
-              const size = box.getSize(new THREE.Vector3());
-              const w = Math.max(0.6, size.x);
-
-              const q = new THREE.Quaternion();
-              this.piano.root.getWorldQuaternion(q);
-              const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize();
-              const up = new THREE.Vector3(0, 1, 0);
-
-              const target = center.clone().addScaledVector(up, w * 0.28);
-              const camPos = center.clone()
-                .addScaledVector(fwd, w * 1.18)
-                .addScaledVector(up, w * 0.62);
-
-              this._startCameraGlide(camPos, target, 1.0);
-            }
+      if (this._liftAnim) {
+        for (const it of this._liftAnim.items) {
+          if (it.obj) {
+            it.obj.position.y = it.origY;
+            it.obj.visible = it.wasVis;
           }
         }
+        this._liftAnim = null;
+      }
+
+      let pianoKeepRoot = this.piano.root;
+      if (pianoKeepRoot.parent && pianoKeepRoot.parent.userData?.pianoInstance === this.piano) {
+        pianoKeepRoot = pianoKeepRoot.parent;
+      }
+
+      const { floorObjs, midiObjs, treeObjs } = this._findStageKeepGroups();
+
+      const keepExact = new Set([pianoKeepRoot, ...floorObjs, ...treeObjs, ...midiObjs]);
+      const ancestorContainers = new Set();
+      const addAncestors = (node) => {
+        let cur = node?.parent;
+        while (cur) {
+          ancestorContainers.add(cur);
+          cur = cur.parent;
+        }
+      };
+      keepExact.forEach(addAncestors);
+
+      const liftItems = [];
+      const gatherToLift = (parentObj) => {
+        if (!parentObj || !parentObj.children) return;
+        for (const child of parentObj.children) {
+          if (child.isLight) continue;
+          if (keepExact.has(child)) continue;
+          if (ancestorContainers.has(child)) {
+            gatherToLift(child);
+            continue;
+          }
+          const nm = String(child.name || child.userData?.roomPropId || '').toLowerCase();
+          let delay = 0.14;
+          if (/ceiling|skyline|hang|edison/.test(nm)) delay = 0.0;
+          else if (/wall|glass/.test(nm)) delay = 0.07;
+          else if (/furniture|prop|plant|fire|espresso|monitor|human|gear|machine/.test(nm)) delay = 0.16;
+
+          liftItems.push({
+            obj: child,
+            origY: child.position.y,
+            wasVis: child.visible,
+            delay,
+            liftHeight: 15.5
+          });
+        }
+      };
+      gatherToLift(scene);
+
+      const accentProps = treeObjs.map((obj) => {
+        const inst = obj.userData?.holoStandInstance || obj.userData?.holoTreeInstance;
+        return { obj, wasVis: obj.visible, wasEnabled: inst ? Boolean(inst.enabled) : null };
+      });
+      const midiSaved = midiObjs.map((obj) => ({ obj, wasVis: obj.visible }));
+      const floorSaved = floorObjs.map((obj) => ({ obj, wasVis: obj.visible }));
+
+      const prevClearColor = new THREE.Color();
+      renderer.getClearColor(prevClearColor);
+      const prevClearAlpha = renderer.getClearAlpha();
+
+      this._stageSaved = {
+        liftItems,
+        accentProps,
+        midiSaved,
+        floorSaved,
+        sceneBg: scene.background,
+        sceneFog: scene.fog,
+        clearColor: prevClearColor,
+        clearAlpha: prevClearAlpha,
+        canvasPos: canvas.style.position,
+        canvasZ: canvas.style.zIndex,
+        canvasBg: canvas.style.background,
+        canvasPointerEvents: canvas.style.pointerEvents,
+        parentBg: canvas.parentElement ? canvas.parentElement.style.background : '',
+        camPos: app.camera ? app.camera.position.clone() : null,
+        ctrlTarget: app.controls ? app.controls.target.clone() : null
+      };
+
+      scene.background = null;
+      scene.fog = null;
+      renderer.setClearColor(0x000000, 0);
+      canvas.style.position = 'relative';
+      canvas.style.zIndex = '2';
+      canvas.style.background = 'transparent';
+      if (canvas.parentElement) canvas.parentElement.style.background = 'transparent';
+
+      this._liftAnim = {
+        dir: 'up',
+        elapsed: 0,
+        duration: 1.05,
+        items: liftItems
+      };
+
+      // Only build the translucent glass disc when the user actually chooses 'glass' floor mode
+      if (!['off', 'glass', 'room'].includes(this.stageFloorMode)) {
+        this.stageFloorMode = 'off';
+      }
+      this.stageKeepFloor = this.stageFloorMode !== 'off';
+      if (this.stageFloorMode === 'glass') {
+        this._buildStageFloor();
+      } else {
+        this._disposeStageFloor();
+      }
+      this._applyStageFloorMode();
+      this._applyStageSideProps();
+
+      if (app.camera && this.piano.root) {
+        this.piano.root.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(this.piano.keybedGroup || this.piano.root);
+        if (!box.isEmpty()) {
+          const center = box.getCenter(new THREE.Vector3());
+          const size = box.getSize(new THREE.Vector3());
+          const w = Math.max(0.6, size.x);
+
+          const q = new THREE.Quaternion();
+          this.piano.root.getWorldQuaternion(q);
+          const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize();
+          const up = new THREE.Vector3(0, 1, 0);
+
+          const target = center.clone().addScaledVector(up, w * 0.28);
+          const camPos = center.clone()
+            .addScaledVector(fwd, w * 1.18)
+            .addScaledVector(up, w * 0.62);
+
+          this._startCameraGlide(camPos, target, 1.0);
+        }
+      }
+    }
 
   _exitStageVoidMode(immediate = false) {
-          if (!this._stageSaved) return;
-          const saved = this._stageSaved;
-          this._stageSaved = null;
+      if (!this._stageSaved) return;
+      const saved = this._stageSaved;
+      this._stageSaved = null;
 
-          this._disposeStageFloor();
+      this._disposeStageFloor();
 
-          const app = this.piano?._app;
-          if (app && app.scene && app.renderer) {
-            if (immediate) {
-              this._liftAnim = null;
-              for (const it of saved.liftItems || []) {
-                if (it?.obj) {
-                  it.obj.position.y = it.origY;
-                  it.obj.visible = it.wasVis;
-                }
-              }
-            } else if (Array.isArray(saved.liftItems) && saved.liftItems.length) {
-              for (const it of saved.liftItems) {
-                if (it?.obj && it.wasVis) {
-                  it.obj.visible = true;
-                  it.obj.position.y = it.origY + it.liftHeight;
-                }
-              }
-              this._liftAnim = {
-                dir: 'down',
-                elapsed: 0,
-                duration: 0.85,
-                items: saved.liftItems
-              };
+      const app = this.piano?._app;
+      if (app && app.scene && app.renderer) {
+        if (immediate) {
+          this._liftAnim = null;
+          for (const it of saved.liftItems || []) {
+            if (it?.obj) {
+              it.obj.position.y = it.origY;
+              it.obj.visible = it.wasVis;
             }
-
-            if (Array.isArray(saved.floorSaved)) {
-              for (const f of saved.floorSaved) {
-                if (f?.obj) f.obj.visible = f.wasVis;
-              }
+          }
+        } else if (Array.isArray(saved.liftItems) && saved.liftItems.length) {
+          for (const it of saved.liftItems) {
+            if (it?.obj && it.wasVis) {
+              it.obj.visible = true;
+              it.obj.position.y = it.origY + it.liftHeight;
             }
-            if (Array.isArray(saved.accentProps)) {
-              for (const entry of saved.accentProps) {
-                if (!entry || !entry.obj) continue;
-                entry.obj.visible = entry.wasVis;
-                const inst = entry.obj.userData?.holoStandInstance || entry.obj.userData?.holoTreeInstance;
-                if (entry.wasEnabled !== null && inst && typeof inst.setEnabled === 'function') {
-                  inst.setEnabled(entry.wasEnabled);
-                }
-              }
-            }
-            app.scene.background = saved.sceneBg;
-            app.scene.fog = saved.sceneFog;
-            app.renderer.setClearColor(saved.clearColor, saved.clearAlpha);
-            const canvas = app.renderer.domElement;
-            canvas.style.position = saved.canvasPos || '';
-            canvas.style.zIndex = saved.canvasZ || '';
-            canvas.style.background = saved.canvasBg || '';
-            canvas.style.pointerEvents = saved.canvasPointerEvents || '';
-            if (canvas.parentElement) canvas.parentElement.style.background = saved.parentBg || '';
+          }
+          this._liftAnim = {
+            dir: 'down',
+            elapsed: 0,
+            duration: 0.85,
+            items: saved.liftItems
+          };
+        }
 
-            if (app.camera && saved.camPos && saved.ctrlTarget) {
-              if (immediate) {
-                app.camera.position.copy(saved.camPos);
-                app.controls?.target?.copy(saved.ctrlTarget);
-                app.controls?.update?.();
-              } else {
-                this._startCameraGlide(saved.camPos, saved.ctrlTarget, 0.72);
-              }
+        if (Array.isArray(saved.floorSaved)) {
+          for (const f of saved.floorSaved) {
+            if (f?.obj) f.obj.visible = f.wasVis;
+          }
+        }
+        if (Array.isArray(saved.midiSaved)) {
+          for (const m of saved.midiSaved) {
+            if (m?.obj) m.obj.visible = m.wasVis;
+          }
+        }
+        if (Array.isArray(saved.accentProps)) {
+          for (const entry of saved.accentProps) {
+            if (!entry || !entry.obj) continue;
+            entry.obj.visible = entry.wasVis;
+            const inst = entry.obj.userData?.holoStandInstance || entry.obj.userData?.holoTreeInstance;
+            if (entry.wasEnabled !== null && inst && typeof inst.setEnabled === 'function') {
+              inst.setEnabled(entry.wasEnabled);
             }
           }
         }
+        app.scene.background = saved.sceneBg;
+        app.scene.fog = saved.sceneFog;
+        app.renderer.setClearColor(saved.clearColor, saved.clearAlpha);
+        const canvas = app.renderer.domElement;
+        canvas.style.position = saved.canvasPos || '';
+        canvas.style.zIndex = saved.canvasZ || '';
+        canvas.style.background = saved.canvasBg || '';
+        canvas.style.pointerEvents = saved.canvasPointerEvents || '';
+        if (canvas.parentElement) canvas.parentElement.style.background = saved.parentBg || '';
+
+        if (app.camera && saved.camPos && saved.ctrlTarget) {
+          if (immediate) {
+            app.camera.position.copy(saved.camPos);
+            app.controls?.target?.copy(saved.ctrlTarget);
+            app.controls?.update?.();
+          } else {
+            this._startCameraGlide(saved.camPos, saved.ctrlTarget, 0.72);
+          }
+        }
+      }
+    }
 
   setDisplayMode(mode) {
       const next = ['window', 'monitor', 'stage'].includes(mode) ? mode : 'window';
@@ -598,29 +618,50 @@ class GlowTunesBridge {
 
       this.displayMode = next;
 
+      // Auto-enable GlowTunes keyboard shortcuts unless explicitly disabled by user
+      const prefs = (typeof PianoPerformanceKit !== 'undefined' && typeof PianoPerformanceKit.loadUserPrefs === 'function')
+        ? PianoPerformanceKit.loadUserPrefs()
+        : { keyCommandsEnabled: true };
+      if (prefs.keyCommandsEnabled !== false && this.piano) {
+        const ctrl = typeof PianoPerformanceKit !== 'undefined' ? PianoPerformanceKit.fromPiano3D(this.piano) : null;
+        if (ctrl && !ctrl.isKeyCommandsEnabled()) {
+          ctrl.setKeyCommandsEnabled(true, { skipSave: true });
+        }
+      }
+
       if (next === 'stage') {
         this._enterStageVoidMode();
         this._ensureFloatingHud();
         if (this._floatingHud) this._floatingHud.style.display = 'flex';
-        // Keep the Studio dialog accessible as a collapsed/expandable drawer with video hidden
+        this._startHudSyncLoop();
+        // Keep the Studio dialog accessible as a minimized bar by default (restorable via bar or Controls button)
         if (this.dialog && this.dialog.element) {
           this.dialog.element.style.display = '';
           if (!this.dialog._minimized && typeof this.dialog.toggleMinimize === 'function') {
             this.dialog.toggleMinimize();
           }
+          // Keep minimized Studio bar clearly visible above the bottom edge
+          if (this.dialog._minimized) {
+            this.dialog.element.style.zIndex = '100180';
+          }
         }
-        this._setStatus('🌌 Stage Mode — expand 🎛️ Controls for sound/arp or flip 🖱️ Clicks to YouTube!', '#38bdf8');
+        this._setStatus('🌌 Stage Mode — clean video view! Use HUD/Arrows to seek, Space play/pause, Controls for Studio.', '#38bdf8');
       } else if (next === 'monitor') {
         if (this.dialog && this.dialog.element) {
           this.dialog.element.style.display = '';
           if (!this.dialog._minimized && typeof this.dialog.toggleMinimize === 'function') {
             this.dialog.toggleMinimize();
           }
+          if (this.dialog._minimized) {
+            this.dialog.element.style.zIndex = '100180';
+          }
         }
         this._ensureFloatingHud();
         if (this._floatingHud) this._floatingHud.style.display = 'flex';
+        this._startHudSyncLoop();
         this._setStatus('🖥️ 3D Studio Monitor Mode — live YouTube projected on the room TV!', '#4ade80');
       } else {
+        this._stopHudSyncLoop();
         if (this.dialog && this.dialog.element) {
           this.dialog.element.style.display = '';
           if (this.dialog._minimized && typeof this.dialog.restore === 'function') {
@@ -634,7 +675,8 @@ class GlowTunesBridge {
       this.dialog?._studioPanel?._syncDisplayModeUI?.(this.displayMode);
       this._updateModeButtonHighlights();
       this.syncVideoHost();
-      this.piano?._perfCtrl?._emit?.();
+      this._syncHudTransport();
+      this.piano?._perfCtrl?._emit?.({ skipTrackRebuild: true });
       return this.displayMode;
     }
   _updateModeButtonHighlights() {
@@ -657,176 +699,320 @@ class GlowTunesBridge {
   }
 
   _ensureFloatingHud() {
-          if (this._floatingHud && this._floatingHud.isConnected) return this._floatingHud;
+      if (this._floatingHud && this._floatingHud.isConnected) return this._floatingHud;
 
-          const mk = globalThis.makeElement || ((t, a, ...c) => {
-            const el = document.createElement(t);
-            if (a) Object.assign(el, a);
-            c.flat().forEach(ch => ch && el.appendChild(typeof ch === 'string' ? document.createTextNode(ch) : ch));
-            return el;
-          });
+      const mk = globalThis.makeElement || ((t, a, ...c) => {
+        const el = document.createElement(t);
+        if (a) Object.assign(el, a);
+        c.flat().forEach(ch => ch && el.appendChild(typeof ch === 'string' ? document.createTextNode(ch) : ch));
+        return el;
+      });
 
-          const btnBase = {
-            padding: '4px 8px', fontSize: '11px', fontFamily: 'monospace', fontWeight: 'bold',
-            background: 'rgba(15, 23, 42, 0.85)', color: '#e2e8f0',
-            border: '1px solid #334155', borderRadius: '6px', cursor: 'pointer'
-          };
+      const getCtrl = () => (typeof PianoPerformanceKit !== 'undefined' && this.piano
+        ? PianoPerformanceKit.fromPiano3D(this.piano)
+        : null);
 
-          const songSel = mk('select', {
-            style: {
-              maxWidth: '190px', background: 'rgba(7, 10, 19, 0.92)', color: '#e2e8f0',
-              border: '1px solid #334155', borderRadius: '6px', padding: '4px 6px',
-              fontFamily: 'monospace', fontSize: '11px', cursor: 'pointer'
-            },
-            onchange: (e) => {
-              if (e.target.value) this.loadSong(e.target.value);
-            }
-          }, [
-            mk('option', { value: '' }, '🎵 Pick Song…'),
-            ...GlowTunesBridge.PRESET_SONGS.map(s => mk('option', { value: s.id, selected: s.id === this.currentVideoId }, s.title))
-          ]);
+      const fmtTime = (sec) => {
+        const s = Math.max(0, Math.floor(Number(sec) || 0));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      };
 
-          const playPauseBtn = mk('button', {
-            style: { ...btnBase, background: '#16a34a', borderColor: '#22c55e', color: '#fff' },
-            onclick: () => {
-              if (!this.videoPlayer) {
-                this.loadSong(this.currentVideoId || GlowTunesBridge.PRESET_SONGS[0].id);
-                return;
-              }
-              try {
-                if (this.videoPlayer.isPlaying && this.videoPlayer.isPlaying()) this.videoPlayer.pause();
-                else this.videoPlayer.play();
-              } catch (e) {
-                this.videoPlayer.play?.();
-              }
-            }
-          }, '⏯');
+      const btnBase = {
+        padding: '4px 7px', fontSize: '11px', fontFamily: 'monospace', fontWeight: 'bold',
+        background: 'rgba(15, 23, 42, 0.88)', color: '#e2e8f0',
+        border: '1px solid #334155', borderRadius: '6px', cursor: 'pointer'
+      };
 
-          const hudModeBtns = {};
-          const mkHudMode = (id, lbl) => {
-            const b = mk('button', {
-              style: { ...btnBase },
-              onclick: () => this.setDisplayMode(id)
-            }, lbl);
-            hudModeBtns[id] = b;
-            return b;
-          };
-
-          const flowBtn = mk('button', {
-            style: { ...btnBase },
-            title: 'Cycle Vertical / Angled / Horizontal note flow (auto-clears piano deck)',
-            onclick: () => {
-              const cur = this.piano?.fallingNotes?.flowAngleDeg || 0;
-              const next = cur < 25 ? 48 : (cur < 75 ? 90 : 0);
-              this.piano?.setFlowAngleDeg?.(next, false);
-              flowBtn.textContent = next === 0 ? '⬇ Vert' : (next === 90 ? '➡ Horiz' : '⬋ Angle');
-            }
-          }, (this.piano?.fallingNotes?.flowAngleDeg || 0) >= 75 ? '➡ Horiz' : '⬇ Vert');
-
-          const fxBtn = mk('button', {
-            style: { ...btnBase, borderColor: '#a855f7', color: '#e9d5ff' },
-            title: 'Cycle Key-Strike FX (All / Plasma / Neon / Sparkles / Off)',
-            onclick: () => {
-              const next = this.piano?.effects?.cycleMode?.() || 'off';
-              this.piano?._perfCtrl?._emit?.();
-              fxBtn.textContent = `⚡ ${next}`;
-            }
-          }, `⚡ ${this.piano?.effects?.mode || 'all'}`);
-
-          const clickTargetBtn = mk('button', {
-            style: { ...btnBase, background: '#0369a1', borderColor: '#38bdf8', color: '#ffffff' },
-            title: 'Flip where mouse clicks go in Stage Mode: 3D Scene (orbit/keys) vs YouTube Video (scrub/play/ads)',
-            onclick: () => this.toggleStageInteractive()
-          }, this.stageInteractive ? '🖱️ Clicks: YouTube' : '🖱️ Clicks: 3D');
-
-          const floorBtn = mk('button', {
-            style: { ...btnBase, borderColor: '#38bdf8', color: '#7dd3fc' },
-            title: 'Cycle Floor in Stage Mode: Room Floor / Translucent Glass / Off',
-            onclick: () => {
-              const order = ['room', 'glass', 'off'];
-              const cur = this.stageFloorMode || 'room';
-              this.stageFloorMode = order[(order.indexOf(cur) + 1) % order.length];
-              this._applyStageFloorMode();
-            }
-          }, '🧱 Floor: Room');
-
-          const hasTree = this._findStageKeepGroups().treeObjs.length > 0;
-          const treeBtn = hasTree ? mk('button', {
-            style: { ...btnBase, borderColor: this.stageKeepTree ? '#34d399' : '#334155', color: this.stageKeepTree ? '#6ee7b7' : '#94a3b8' },
-            title: 'Keep glowing Holo Christmas Tree / Stand visible off to the side in Stage Mode',
-            onclick: () => {
-              this.stageKeepTree = !this.stageKeepTree;
-              this._applyStageSideProps();
-              treeBtn.style.borderColor = this.stageKeepTree ? '#34d399' : '#334155';
-              treeBtn.style.color = this.stageKeepTree ? '#6ee7b7' : '#94a3b8';
-            }
-          }, '🎄 Tree') : null;
-
-          const dimSlider = mk('input', {
-            type: 'range', min: '0.25', max: '1.0', step: '0.05',
-            value: String(this.stageVideoBrightness),
-            title: 'Stage backdrop video brightness',
-            style: { width: '54px', cursor: 'pointer', accentColor: '#38bdf8' },
-            oninput: (e) => {
-              this.stageVideoBrightness = Number(e.target.value);
-              this.syncVideoHost();
-            }
-          });
-
-          const stageControls = mk('div', {
-            style: { display: 'flex', alignItems: 'center', gap: '5px' }
-          }, [clickTargetBtn, floorBtn, treeBtn, dimSlider]);
-
-          const studioBtn = mk('button', {
-            style: { ...btnBase, background: '#1e293b', color: '#bae6fd', borderColor: '#38bdf866' },
-            title: 'Expand / Collapse Piano3D Studio Controls (Sounds, Arp, Songs, 3D) without leaving Stage Mode',
-            onclick: () => this.toggleStudioControlsDialog()
-          }, '🎛️ Controls');
-
-          const status = mk('span', {
-            style: { fontSize: '10.5px', color: '#94a3b8', maxWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
-          }, '');
-
-          const bar = mk('div', {
-            style: {
-              position: 'fixed',
-              top: '12px',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              display: 'none',
-              alignItems: 'center',
-              gap: '5px',
-              flexWrap: 'wrap',
-              justifyContent: 'center',
-              padding: '6px 10px',
-              background: 'rgba(9, 13, 22, 0.86)',
-              backdropFilter: 'blur(8px)',
-              border: '1px solid rgba(56, 189, 248, 0.45)',
-              borderRadius: '10px',
-              boxShadow: '0 8px 28px rgba(0, 0, 0, 0.55)',
-              zIndex: '100200',
-              fontFamily: 'monospace'
-            }
-          }, [
-            songSel,
-            playPauseBtn,
-            flowBtn,
-            fxBtn,
-            stageControls,
-            mkHudMode('window', '🪟 Window'),
-            this.has3DMonitor() ? mkHudMode('monitor', '🖥️ TV') : null,
-            mkHudMode('stage', '🌌 Stage'),
-            studioBtn,
-            status
-          ]);
-
-          document.body.appendChild(bar);
-          this._floatingHud = bar;
-          this._hudEls = { songSel, playPauseBtn, flowBtn, fxBtn, clickTargetBtn, stageControls, floorBtn, treeBtn, studioBtn, status, modeBtns: hudModeBtns };
-          this._updateModeButtonHighlights();
-          return bar;
+      const songSel = mk('select', {
+        style: {
+          maxWidth: '175px', background: 'rgba(7, 10, 19, 0.94)', color: '#e2e8f0',
+          border: '1px solid #334155', borderRadius: '6px', padding: '4px 6px',
+          fontFamily: 'monospace', fontSize: '11px', cursor: 'pointer'
+        },
+        onchange: (e) => {
+          if (e.target.value) this.loadSong(e.target.value);
         }
+      }, [
+        mk('option', { value: '' }, '🎵 Song…'),
+        ...GlowTunesBridge.PRESET_SONGS.map(s => mk('option', { value: s.id, selected: s.id === this.currentVideoId }, s.title))
+      ]);
 
+      const backBtn = mk('button', {
+        style: btnBase,
+        title: 'Back 10s [← or J B]',
+        onclick: () => {
+          const c = getCtrl();
+          if (c) c.seekBy(-10);
+          else if (this.videoPlayer?.isReady) {
+            this.videoPlayer.seekTo(Math.max(0, (this.videoPlayer.getCurrentRawTime?.() || 0) - 10));
+          }
+          this._syncHudTransport();
+        }
+      }, '-10s');
+
+      const playPauseBtn = mk('button', {
+        style: { ...btnBase, background: '#16a34a', borderColor: '#22c55e', color: '#fff', minWidth: '30px' },
+        title: 'Play / Pause [Space]',
+        onclick: () => {
+          if (!this.videoPlayer) {
+            this.loadSong(this.currentVideoId || GlowTunesBridge.PRESET_SONGS[0].id);
+            return;
+          }
+          try {
+            if (this.videoPlayer.isPlaying && this.videoPlayer.isPlaying()) this.videoPlayer.pause();
+            else this.videoPlayer.play();
+          } catch (e) {
+            this.videoPlayer.play?.();
+          }
+          setTimeout(() => this._syncHudTransport(), 60);
+        }
+      }, '⏯');
+
+      const fwdBtn = mk('button', {
+        style: btnBase,
+        title: 'Forward 10s [→ or J F]',
+        onclick: () => {
+          const c = getCtrl();
+          if (c) c.seekBy(10);
+          else if (this.videoPlayer?.isReady) {
+            this.videoPlayer.seekTo((this.videoPlayer.getCurrentRawTime?.() || 0) + 10);
+          }
+          this._syncHudTransport();
+        }
+      }, '+10s');
+
+      const timeLbl = mk('span', {
+        style: { fontSize: '10.5px', color: '#bae6fd', minWidth: '72px', textAlign: 'center', fontFamily: 'monospace' }
+      }, '0:00 / 0:00');
+
+      const scrubSl = mk('input', {
+        type: 'range', min: '0', max: '100', step: '0.25', value: '0',
+        title: 'Scrub video position',
+        style: { flex: '1', minWidth: '120px', cursor: 'pointer', accentColor: '#00f2fe', height: '14px' },
+        onpointerdown: () => { this._hudScrubbing = true; },
+        oninput: (e) => {
+          const dur = this.videoPlayer?.isReady ? (this.videoPlayer.getDuration?.() || 0) : 0;
+          timeLbl.textContent = `${fmtTime(e.target.value)} / ${fmtTime(dur)}`;
+        },
+        onchange: (e) => {
+          this._hudScrubbing = false;
+          const t = parseFloat(e.target.value) || 0;
+          if (this.videoPlayer?.isReady) this.videoPlayer.seekTo?.(t);
+          this._syncHudTransport();
+        }
+      });
+      scrubSl.addEventListener('pointerup', () => { this._hudScrubbing = false; });
+
+      const speedSel = mk('select', {
+        title: 'Playback Speed [S]',
+        style: {
+          background: 'rgba(7, 10, 19, 0.94)', color: '#38bdf8',
+          border: '1px solid #334155', borderRadius: '6px', padding: '3px 4px',
+          fontFamily: 'monospace', fontSize: '10.5px', cursor: 'pointer'
+        },
+        onchange: (e) => {
+          const r = parseFloat(e.target.value) || 1;
+          const c = getCtrl();
+          if (c) c.setPlaybackRate(r);
+          else this.videoPlayer?.setPlaybackRate?.(r);
+        }
+      }, [0.25, 0.5, 0.75, 1, 1.25, 1.5].map(r => mk('option', { value: String(r), selected: r === 1 }, `${r}x`)));
+
+      const muteBtn = mk('button', {
+        style: { ...btnBase, padding: '3px 6px' },
+        title: 'Mute / Unmute Video [V M]',
+        onclick: () => {
+          const c = getCtrl();
+          if (c) c.toggleVideoMute();
+          this._syncHudTransport();
+        }
+      }, '🔊');
+
+      const volSl = mk('input', {
+        type: 'range', min: '0', max: '100', step: '1', value: '100',
+        title: 'Video Volume [↑ / ↓]',
+        style: { width: '58px', cursor: 'pointer', accentColor: '#38bdf8' },
+        oninput: (e) => {
+          const c = getCtrl();
+          if (c) c.setVideoVolume(e.target.value);
+          else this.videoPlayer?.setVolume?.(Number(e.target.value));
+          this._syncHudTransport();
+        }
+      });
+
+      const hudModeBtns = {};
+      const mkHudMode = (id, lbl) => {
+        const b = mk('button', {
+          style: { ...btnBase },
+          onclick: () => this.setDisplayMode(id)
+        }, lbl);
+        hudModeBtns[id] = b;
+        return b;
+      };
+
+      const flowBtn = mk('button', {
+        style: { ...btnBase },
+        title: 'Cycle Vertical / Angled / Horizontal note flow',
+        onclick: () => {
+          const cur = this.piano?.fallingNotes?.flowAngleDeg || 0;
+          const next = cur < 25 ? 48 : (cur < 75 ? 90 : 0);
+          this.piano?.setFlowAngleDeg?.(next, false);
+          flowBtn.textContent = next === 0 ? '⬇ Vert' : (next === 90 ? '➡ Horiz' : '⬋ Angle');
+        }
+      }, (this.piano?.fallingNotes?.flowAngleDeg || 0) >= 75 ? '➡ Horiz' : '⬇ Vert');
+
+      const fxBtn = mk('button', {
+        style: { ...btnBase, borderColor: '#a855f7', color: '#e9d5ff' },
+        title: 'Cycle Key-Strike FX',
+        onclick: () => {
+          const next = this.piano?.effects?.cycleMode?.() || 'off';
+          this.piano?._perfCtrl?._emit?.({ skipTrackRebuild: true });
+          fxBtn.textContent = `⚡ ${next}`;
+        }
+      }, `⚡ ${this.piano?.effects?.mode || 'all'}`);
+
+      const clickTargetBtn = mk('button', {
+        style: { ...btnBase, background: '#0369a1', borderColor: '#38bdf8', color: '#ffffff' },
+        title: 'Flip mouse clicks in Stage Mode: 3D Piano vs YouTube Video [V L]',
+        onclick: () => this.toggleStageInteractive()
+      }, this.stageInteractive ? '🖱️ Clicks: YT' : '🖱️ Clicks: 3D');
+
+      const floorLabels = { off: '🌌 Floor: Off', glass: '🪞 Floor: Glass', room: '🧱 Floor: Room' };
+      const floorBtn = mk('button', {
+        style: { ...btnBase, borderColor: this.stageFloorMode === 'off' ? '#334155' : '#38bdf8', color: this.stageFloorMode === 'off' ? '#94a3b8' : '#7dd3fc' },
+        title: 'Cycle Stage Floor: Off (clear video) / Glass disc / Room Floor [O F]',
+        onclick: () => {
+          const order = ['off', 'glass', 'room'];
+          const cur = this.stageFloorMode || 'off';
+          this.stageFloorMode = order[(order.indexOf(cur) + 1) % order.length];
+          this.stageKeepFloor = this.stageFloorMode !== 'off';
+          if (typeof PianoPerformanceKit !== 'undefined') {
+            PianoPerformanceKit.saveUserPrefs({ stageFloorMode: this.stageFloorMode });
+          }
+          if (this.stageFloorMode === 'glass' && !this._stageFloorGroup) {
+            this._buildStageFloor();
+          }
+          this._applyStageFloorMode();
+        }
+      }, floorLabels[this.stageFloorMode] || '🌌 Floor: Off');
+
+      const hasTree = this._findStageKeepGroups().treeObjs.length > 0;
+      const treeBtn = hasTree ? mk('button', {
+        style: { ...btnBase, borderColor: this.stageKeepTree ? '#34d399' : '#334155', color: this.stageKeepTree ? '#6ee7b7' : '#94a3b8' },
+        title: 'Toggle glowing Holo Christmas Tree / Stand in Stage Mode [O T]',
+        onclick: () => {
+          this.stageKeepTree = !this.stageKeepTree;
+          if (typeof PianoPerformanceKit !== 'undefined') {
+            PianoPerformanceKit.saveUserPrefs({ stageKeepTree: this.stageKeepTree });
+          }
+          this._applyStageSideProps();
+          treeBtn.style.borderColor = this.stageKeepTree ? '#34d399' : '#334155';
+          treeBtn.style.color = this.stageKeepTree ? '#6ee7b7' : '#94a3b8';
+        }
+      }, '🎄 Tree') : null;
+
+      const dimSlider = mk('input', {
+        type: 'range', min: '0.25', max: '1.0', step: '0.05',
+        value: String(this.stageVideoBrightness),
+        title: 'Stage backdrop video brightness',
+        style: { width: '54px', cursor: 'pointer', accentColor: '#38bdf8' },
+        oninput: (e) => {
+          this.stageVideoBrightness = Number(e.target.value);
+          if (typeof PianoPerformanceKit !== 'undefined') {
+            PianoPerformanceKit.saveUserPrefs({ stageVideoBrightness: this.stageVideoBrightness });
+          }
+          this.syncVideoHost();
+        }
+      });
+
+      const stageControls = mk('div', {
+        style: { display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }
+      }, [clickTargetBtn, floorBtn, treeBtn, dimSlider]);
+
+      const keysBtn = mk('button', {
+        style: { ...btnBase },
+        title: 'Toggle GlowTunes Keyboard Shortcuts (Space, Arrows, V, I, T, B, A, J, S, O, P)',
+        onclick: () => {
+          const c = getCtrl();
+          if (c) c.setKeyCommandsEnabled(!c.isKeyCommandsEnabled());
+          this._syncHudTransport();
+        }
+      }, '⌨️ Keys');
+
+      const helpBtn = mk('button', {
+        style: { ...btnBase, padding: '4px 6px' },
+        title: 'Show Keyboard Shortcuts [K or ?]',
+        onclick: () => {
+          if (typeof PianoPerformanceKit !== 'undefined') {
+            PianoPerformanceKit.showShortcutsDialog(this.piano?._keyCommandsScope);
+          }
+        }
+      }, '?');
+
+      const studioBtn = mk('button', {
+        style: { ...btnBase, background: '#1e293b', color: '#bae6fd', borderColor: '#38bdf866' },
+        title: 'Restore / Minimize Studio Dialog (Sounds, Arp, Defaults, Playlists, 3D) [V C]',
+        onclick: () => this.toggleStudioControlsDialog()
+      }, '🎛️ Controls');
+
+      const status = mk('span', {
+        style: { fontSize: '10px', color: '#94a3b8', maxWidth: '170px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+      }, '');
+
+      const topRow = mk('div', {
+        style: { display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', justifyContent: 'center', width: '100%' }
+      }, [
+        songSel,
+        flowBtn,
+        fxBtn,
+        stageControls,
+        mkHudMode('window', '🪟 Window'),
+        this.has3DMonitor() ? mkHudMode('monitor', '🖥️ TV') : null,
+        mkHudMode('stage', '🌌 Stage'),
+        keysBtn,
+        helpBtn,
+        studioBtn
+      ]);
+
+      const transportRow = mk('div', {
+        style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%', paddingTop: '2px', borderTop: '1px solid rgba(51, 65, 85, 0.55)' }
+      }, [
+        backBtn, playPauseBtn, fwdBtn, scrubSl, timeLbl, speedSel, muteBtn, volSl, status
+      ]);
+
+      const bar = mk('div', {
+        style: {
+          position: 'fixed',
+          top: '10px',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          display: 'none',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: '5px',
+          width: 'min(980px, calc(100vw - 20px))',
+          padding: '6px 10px',
+          background: 'rgba(9, 13, 22, 0.88)',
+          backdropFilter: 'blur(8px)',
+          border: '1px solid rgba(56, 189, 248, 0.48)',
+          borderRadius: '10px',
+          boxShadow: '0 8px 28px rgba(0, 0, 0, 0.6)',
+          zIndex: '100200',
+          fontFamily: 'monospace'
+        }
+      }, [topRow, transportRow]);
+
+      document.body.appendChild(bar);
+      this._floatingHud = bar;
+      this._hudEls = {
+        songSel, backBtn, playPauseBtn, fwdBtn, scrubSl, timeLbl, speedSel, muteBtn, volSl,
+        flowBtn, fxBtn, clickTargetBtn, stageControls, floorBtn, treeBtn, keysBtn, studioBtn, status,
+        modeBtns: hudModeBtns
+      };
+      this._updateModeButtonHighlights();
+      this._syncHudTransport();
+      return bar;
+    }
   syncVideoHost(dt = 0.016) {
           if (this._camAnim) {
             this._stepCameraGlide(dt);
@@ -1024,6 +1210,7 @@ class GlowTunesBridge {
           host.style.pointerEvents = 'auto';
           inner.style.pointerEvents = 'auto';
         }
+
   _handlePlayerState(state) {
       if (!state || state.player !== this.videoPlayer) return;
       const type = String(state.type || '').toLowerCase();
@@ -1046,254 +1233,270 @@ class GlowTunesBridge {
       if (type === 'play' || type === 'playing') {
         this.instruments?.resumeContext?.();
       }
-      if (type === 'ready' && this.currentVeq && this.synchronizer) {
-        this.synchronizer.loadVEQ(this.currentVeq);
+      if (type === 'ready') {
+        // Re-apply user's saved video volume & playback speed on every newly loaded YouTube video
+        if (typeof PianoPerformanceKit !== 'undefined') {
+          const prefs = PianoPerformanceKit.loadUserPrefs();
+          if (prefs.videoVolume !== undefined && this.videoPlayer?.setVolume) {
+            this.videoPlayer.setVolume(Number(prefs.videoVolume));
+          }
+          if (prefs.playbackRate && this.videoPlayer?.setPlaybackRate) {
+            this.videoPlayer.setPlaybackRate(Number(prefs.playbackRate));
+          }
+        }
+        if (this.currentVeq && this.synchronizer) {
+          this.synchronizer.loadVEQ(this.currentVeq);
+        }
       }
       this.synchronizer?.handlePlayerStateChange(state);
+      this._syncHudTransport();
     }
 
   async loadSong(videoIdOrItem, opts = {}) {
-        await GlowTunesBridge.ensureDependencies();
-        await this.ensureAudio();
+      await GlowTunesBridge.ensureDependencies();
+      await this.ensureAudio();
 
-        const itemObj = (videoIdOrItem && typeof videoIdOrItem === 'object') ? videoIdOrItem : null;
-        const rawId = itemObj ? itemObj.id : videoIdOrItem;
-        const videoId = GlowTunesBridge.extractVideoId(rawId);
-        if (!videoId) {
-          this._setStatus('Enter a YouTube video ID or URL.', '#fbbf24');
+      const itemObj = (videoIdOrItem && typeof videoIdOrItem === 'object') ? videoIdOrItem : null;
+      const rawId = itemObj ? itemObj.id : videoIdOrItem;
+      const videoId = GlowTunesBridge.extractVideoId(rawId);
+      if (!videoId) {
+        this._setStatus('Enter a YouTube video ID or URL.', '#fbbf24');
+        return;
+      }
+
+      this.currentVideoId = videoId;
+      this.currentItem = itemObj || { id: videoId, title: videoId };
+      this.currentVeq = null;
+      this.piano?.stopDemo?.();
+      this.piano?.turnOffAllNotes?.();
+      this.piano?.fallingNotes?.setVeq?.(null);
+
+      if (this._hudEls.songSel) {
+        this._hudEls.songSel.value = videoId;
+      }
+
+      if (typeof VideoEventScheduler !== 'undefined') {
+        if (!VideoEventScheduler.isInitialized && typeof EventHandlers !== 'undefined') {
+          VideoEventScheduler.init(EventHandlers);
+        }
+        VideoEventScheduler.stopAndClearQueue();
+      }
+      if (typeof VideoEventQueue !== 'undefined') VideoEventQueue.clear();
+      if (this.synchronizer) this.synchronizer.unloadVEQ();
+
+      if (!this.synchronizer && typeof Synchronizer !== 'undefined') {
+        this.synchronizer = new Synchronizer();
+      }
+
+      const host = this._ensurePersistentVideoHost();
+      const startTime = opts.startTime !== undefined ? opts.startTime : (itemObj?.startTime || 0);
+      const endTime = opts.endTime !== undefined ? opts.endTime : itemObj?.endTime;
+      const savedPrefs = (typeof PianoPerformanceKit !== 'undefined') ? PianoPerformanceKit.loadUserPrefs() : {};
+
+      if (this.videoPlayer && this.videoPlayer.isReady) {
+        try {
+          this.videoPlayer.loadVideo(videoId, startTime);
+          if (savedPrefs.videoVolume !== undefined) this.videoPlayer.setVolume?.(Number(savedPrefs.videoVolume));
+          if (savedPrefs.playbackRate) this.videoPlayer.setPlaybackRate?.(Number(savedPrefs.playbackRate));
+          this.videoPlayer.play();
+        } catch (e) {
+          this.videoPlayer.destroy();
+          this.videoPlayer = null;
+        }
+      }
+
+      if (!this.videoPlayer && host && typeof VideoPlayer !== 'undefined') {
+        host.innerHTML = '';
+        this.videoPlayer = new VideoPlayer(
+          {
+            container: host,
+            playerType: 'youtube',
+            videoId,
+            autoplay: true,
+            controls: true,
+            startTime,
+            endTime
+          },
+          (st) => this._handlePlayerState(st)
+        );
+        if (savedPrefs.videoVolume !== undefined) this.videoPlayer.expectedVolume = Number(savedPrefs.videoVolume);
+        if (this.synchronizer) this.synchronizer.init(this.videoPlayer);
+      }
+
+      this._syncAudioEnabled();
+      this.syncVideoHost();
+      if (this.displayMode !== 'window') {
+        this._startHudSyncLoop();
+      }
+
+      const label = this.currentItem?.title && this.currentItem.title !== videoId
+        ? `${this.currentItem.title} (${videoId})`
+        : videoId;
+      this._setStatus(`⏳ Loading YouTube (${label}) & checking pianoroll…`, '#38bdf8');
+
+      const normTitle = (s) => String(s || '')
+        .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+
+      const tryFetchVeq = async (url) => {
+        if (!url) return null;
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return null;
+          const text = await res.text();
+          const trimmed = text.trim();
+          if (!trimmed || trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) return null;
+          if (typeof VideoEventQueue === 'undefined') return null;
+          const parsed = VideoEventQueue.parse(trimmed);
+          if (parsed && Array.isArray(parsed.timedEvents) && parsed.timedEvents.length > 0) {
+            return parsed;
+          }
+        } catch (e) {}
+        return null;
+      };
+
+      const ensureCatalogIndex = async () => {
+        if (GlowTunesBridge._rollCatalog) return GlowTunesBridge._rollCatalog;
+        const cat = { byId: new Map(), byAlnum: new Map(), byTitle: new Map() };
+        const addKey = (fileKey, displayTitle, ytId) => {
+          if (!fileKey) return;
+          const base = String(fileKey).replace(/\.txt$/i, '');
+          const fname = `${base}.txt`;
+          cat.byId.set(base, fname);
+          const al = base.replace(/[^a-zA-Z0-9]/g, '');
+          if (al && !cat.byAlnum.has(al)) cat.byAlnum.set(al, fname);
+          if (ytId) {
+            cat.byId.set(String(ytId), fname);
+            const yal = String(ytId).replace(/[^a-zA-Z0-9]/g, '');
+            if (yal && !cat.byAlnum.has(yal)) cat.byAlnum.set(yal, fname);
+          }
+          const nt = normTitle(displayTitle || base);
+          if (nt && nt.length >= 6 && !cat.byTitle.has(nt)) cat.byTitle.set(nt, fname);
+          const nb = normTitle(base);
+          if (nb && nb.length >= 6 && !cat.byTitle.has(nb)) cat.byTitle.set(nb, fname);
+        };
+
+        try {
+          const idxRes = await fetch(GlowTunesBridge._resolveUrl('pianorolls/index.json'));
+          if (idxRes.ok) {
+            const idxJson = await idxRes.json();
+            if (idxJson && typeof idxJson === 'object' && !Array.isArray(idxJson)) {
+              for (const [k, v] of Object.entries(idxJson)) addKey(k, v, null);
+            }
+          }
+        } catch (e) {}
+
+        try {
+          const metaRes = await fetch(GlowTunesBridge._resolveUrl('pianorolls/file_metadata.json'));
+          if (metaRes.ok) {
+            const metaJson = await metaRes.json();
+            if (metaJson && typeof metaJson === 'object') {
+              const entries = Array.isArray(metaJson) ? metaJson.map(m => [m.file || m.filename || m.id, m]) : Object.entries(metaJson);
+              for (const [k, v] of entries) {
+                if (v && typeof v === 'object') {
+                  addKey(k, v.name || v.title, v.youtubeId || v.videoId || v.id);
+                } else {
+                  addKey(k, v, null);
+                }
+              }
+            }
+          }
+        } catch (e) {}
+
+        GlowTunesBridge._rollCatalog = cat;
+        return cat;
+      };
+
+      const tried = new Set();
+      const candidates = [];
+      const pushUrl = (u) => {
+        if (u && !tried.has(u)) {
+          tried.add(u);
+          candidates.push(u);
+        }
+      };
+
+      if (opts.veqUrl) pushUrl(opts.veqUrl);
+      pushUrl(GlowTunesBridge._resolveUrl(`pianorolls/${videoId}.txt`));
+      const alnumId = videoId.replace(/[^a-zA-Z0-9]/g, '');
+      if (alnumId && alnumId !== videoId) {
+        pushUrl(GlowTunesBridge._resolveUrl(`pianorolls/${alnumId}.txt`));
+      }
+
+      try {
+        let parsed = null;
+        for (const url of candidates) {
+          parsed = await tryFetchVeq(url);
+          if (parsed) break;
+        }
+
+        if (!parsed) {
+          const cat = await ensureCatalogIndex();
+          const metaCandidates = [];
+          const hitExact = cat.byId.get(videoId) || cat.byAlnum.get(alnumId);
+          if (hitExact) metaCandidates.push(hitExact);
+          const nt = normTitle(this.currentItem?.title);
+          if (nt) {
+            const hitTitle = cat.byTitle.get(nt);
+            if (hitTitle) metaCandidates.push(hitTitle);
+            else {
+              for (const [kTitle, fname] of cat.byTitle.entries()) {
+                if (kTitle.length >= 10 && (kTitle.includes(nt) || nt.includes(kTitle))) {
+                  metaCandidates.push(fname);
+                  break;
+                }
+              }
+            }
+          }
+          for (const fname of metaCandidates) {
+            const u = GlowTunesBridge._resolveUrl(`pianorolls/${fname}`);
+            if (tried.has(u)) continue;
+            tried.add(u);
+            parsed = await tryFetchVeq(u);
+            if (parsed) break;
+          }
+        }
+
+        if (this.currentVideoId !== videoId) return;
+
+        if (parsed) {
+          VideoEventQueue.load(parsed);
+          this.currentVeq = parsed;
+
+          // Reset transpose cleanly to 0 before applying song transpose inside applySongSettings
+          this.transposeOffset = 0;
+
+          if (typeof PianoPerformanceKit !== 'undefined' && this.piano) {
+            const ctrl = PianoPerformanceKit.fromPiano3D(this.piano);
+            await PianoPerformanceKit.applySongSettings(ctrl, this.currentItem, { veq: parsed });
+          }
+
+          if (this.currentVideoId !== videoId) return;
+
+          this.piano?.turnOffAllNotes?.();
+          this.piano?.fallingNotes?.setEnabled?.(true);
+          this.piano?.fallingNotes?.setVeq?.(parsed);
+          if (this.synchronizer) this.synchronizer.loadVEQ(parsed);
+
+          const noteCount = parsed.timedEvents.filter(e => e.type === 'note').length;
+          this._setStatus(`✓ Synced (${noteCount} notes) — prefs & 3D notes live!`, '#3fb950');
+          this.piano?._perfCtrl?._emit?.();
+          this._syncHudTransport();
+          if (this.opts.onSongChange) this.opts.onSongChange({ videoId, item: this.currentItem, noteCount, hasVeq: true });
           return;
         }
 
-        this.currentVideoId = videoId;
-        this.currentItem = itemObj || { id: videoId, title: videoId };
-        this.transposeOffset = 0;
-        this.currentVeq = null;
-        this.piano?.stopDemo?.();
-        this.piano?.turnOffAllNotes?.();
-        this.piano?.fallingNotes?.setVeq?.(null);
-
-        if (this._hudEls.songSel) {
-          this._hudEls.songSel.value = videoId;
-        }
-
-        if (typeof VideoEventScheduler !== 'undefined') {
-          if (!VideoEventScheduler.isInitialized && typeof EventHandlers !== 'undefined') {
-            VideoEventScheduler.init(EventHandlers);
-          }
-          VideoEventScheduler.stopAndClearQueue();
-        }
-        if (typeof VideoEventQueue !== 'undefined') VideoEventQueue.clear();
-        if (this.synchronizer) this.synchronizer.unloadVEQ();
-
-        if (!this.synchronizer && typeof Synchronizer !== 'undefined') {
-          this.synchronizer = new Synchronizer();
-        }
-
-        const host = this._ensurePersistentVideoHost();
-        const startTime = opts.startTime !== undefined ? opts.startTime : (itemObj?.startTime || 0);
-        const endTime = opts.endTime !== undefined ? opts.endTime : itemObj?.endTime;
-
-        if (this.videoPlayer && this.videoPlayer.isReady) {
-          try {
-            this.videoPlayer.loadVideo(videoId, startTime);
-            this.videoPlayer.play();
-          } catch (e) {
-            this.videoPlayer.destroy();
-            this.videoPlayer = null;
-          }
-        }
-
-        if (!this.videoPlayer && host && typeof VideoPlayer !== 'undefined') {
-          host.innerHTML = '';
-          this.videoPlayer = new VideoPlayer(
-            {
-              container: host,
-              playerType: 'youtube',
-              videoId,
-              autoplay: true,
-              controls: true,
-              startTime,
-              endTime
-            },
-            (st) => this._handlePlayerState(st)
-          );
-          if (this.synchronizer) this.synchronizer.init(this.videoPlayer);
-        }
-
-        this._syncAudioEnabled();
-        this.syncVideoHost();
-
-        const label = this.currentItem?.title && this.currentItem.title !== videoId
-          ? `${this.currentItem.title} (${videoId})`
-          : videoId;
-        this._setStatus(`⏳ Loading YouTube (${label}) & checking pianoroll…`, '#38bdf8');
-
-        // Build ordered list of candidate pianoroll URLs:
-        // 1) explicit opts.veqUrl
-        // 2) exact pianorolls/{videoId}.txt
-        // 3) stripped-alnum pianorolls/{alnumId}.txt (handles stripped '-' and '_' filenames)
-        // 4) cached lookup from pianorolls/file_metadata.json + pianorolls/index.json (ID or normalized title)
-        const normTitle = (s) => String(s || '')
-          .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, '');
-
-        const tryFetchVeq = async (url) => {
-          if (!url) return null;
-          try {
-            const res = await fetch(url);
-            if (!res.ok) return null;
-            const text = await res.text();
-            const trimmed = text.trim();
-            if (!trimmed || trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) return null;
-            if (typeof VideoEventQueue === 'undefined') return null;
-            const parsed = VideoEventQueue.parse(trimmed);
-            if (parsed && Array.isArray(parsed.timedEvents) && parsed.timedEvents.length > 0) {
-              return parsed;
-            }
-          } catch (e) {}
-          return null;
-        };
-
-        const ensureCatalogIndex = async () => {
-          if (GlowTunesBridge._rollCatalog) return GlowTunesBridge._rollCatalog;
-          const cat = { byId: new Map(), byAlnum: new Map(), byTitle: new Map() };
-          const addKey = (fileKey, displayTitle, ytId) => {
-            if (!fileKey) return;
-            const base = String(fileKey).replace(/\.txt$/i, '');
-            const fname = `${base}.txt`;
-            cat.byId.set(base, fname);
-            const al = base.replace(/[^a-zA-Z0-9]/g, '');
-            if (al && !cat.byAlnum.has(al)) cat.byAlnum.set(al, fname);
-            if (ytId) {
-              cat.byId.set(String(ytId), fname);
-              const yal = String(ytId).replace(/[^a-zA-Z0-9]/g, '');
-              if (yal && !cat.byAlnum.has(yal)) cat.byAlnum.set(yal, fname);
-            }
-            const nt = normTitle(displayTitle || base);
-            if (nt && nt.length >= 6 && !cat.byTitle.has(nt)) cat.byTitle.set(nt, fname);
-            const nb = normTitle(base);
-            if (nb && nb.length >= 6 && !cat.byTitle.has(nb)) cat.byTitle.set(nb, fname);
-          };
-
-          try {
-            const idxRes = await fetch(GlowTunesBridge._resolveUrl('pianorolls/index.json'));
-            if (idxRes.ok) {
-              const idxJson = await idxRes.json();
-              if (idxJson && typeof idxJson === 'object' && !Array.isArray(idxJson)) {
-                for (const [k, v] of Object.entries(idxJson)) addKey(k, v, null);
-              }
-            }
-          } catch (e) {}
-
-          try {
-            const metaRes = await fetch(GlowTunesBridge._resolveUrl('pianorolls/file_metadata.json'));
-            if (metaRes.ok) {
-              const metaJson = await metaRes.json();
-              if (metaJson && typeof metaJson === 'object') {
-                const entries = Array.isArray(metaJson) ? metaJson.map(m => [m.file || m.filename || m.id, m]) : Object.entries(metaJson);
-                for (const [k, v] of entries) {
-                  if (v && typeof v === 'object') {
-                    addKey(k, v.name || v.title, v.youtubeId || v.videoId || v.id);
-                  } else {
-                    addKey(k, v, null);
-                  }
-                }
-              }
-            }
-          } catch (e) {}
-
-          GlowTunesBridge._rollCatalog = cat;
-          return cat;
-        };
-
-        const tried = new Set();
-        const candidates = [];
-        const pushUrl = (u) => {
-          if (u && !tried.has(u)) {
-            tried.add(u);
-            candidates.push(u);
-          }
-        };
-
-        if (opts.veqUrl) pushUrl(opts.veqUrl);
-        pushUrl(GlowTunesBridge._resolveUrl(`pianorolls/${videoId}.txt`));
-        const alnumId = videoId.replace(/[^a-zA-Z0-9]/g, '');
-        if (alnumId && alnumId !== videoId) {
-          pushUrl(GlowTunesBridge._resolveUrl(`pianorolls/${alnumId}.txt`));
-        }
-
-        try {
-          let parsed = null;
-          for (const url of candidates) {
-            parsed = await tryFetchVeq(url);
-            if (parsed) break;
-          }
-
-          // Fallback to catalog index / metadata lookup (for title-named files or alternate IDs)
-          if (!parsed) {
-            const cat = await ensureCatalogIndex();
-            const metaCandidates = [];
-            const hitExact = cat.byId.get(videoId) || cat.byAlnum.get(alnumId);
-            if (hitExact) metaCandidates.push(hitExact);
-            const nt = normTitle(this.currentItem?.title);
-            if (nt) {
-              const hitTitle = cat.byTitle.get(nt);
-              if (hitTitle) metaCandidates.push(hitTitle);
-              else {
-                for (const [kTitle, fname] of cat.byTitle.entries()) {
-                  if (kTitle.length >= 10 && (kTitle.includes(nt) || nt.includes(kTitle))) {
-                    metaCandidates.push(fname);
-                    break;
-                  }
-                }
-              }
-            }
-            for (const fname of metaCandidates) {
-              const u = GlowTunesBridge._resolveUrl(`pianorolls/${fname}`);
-              if (tried.has(u)) continue;
-              tried.add(u);
-              parsed = await tryFetchVeq(u);
-              if (parsed) break;
-            }
-          }
-
-          // Guard against race if user switched songs while fetching
-          if (this.currentVideoId !== videoId) return;
-
-          if (parsed) {
-            VideoEventQueue.load(parsed);
-            this.currentVeq = parsed;
-
-            // Apply song settings (transpose, split, chord tags, arpeggiator, instruments)
-            // BEFORE loading into Synchronizer & FallingNotes so notes start arpeggiated immediately!
-            if (typeof PianoPerformanceKit !== 'undefined' && this.piano) {
-              const ctrl = PianoPerformanceKit.fromPiano3D(this.piano);
-              await PianoPerformanceKit.applySongSettings(ctrl, this.currentItem, { veq: parsed });
-            }
-
-            if (this.currentVideoId !== videoId) return;
-
-            this.piano?.turnOffAllNotes?.();
-            this.piano?.fallingNotes?.setEnabled?.(true);
-            this.piano?.fallingNotes?.setVeq?.(parsed);
-            if (this.synchronizer) this.synchronizer.loadVEQ(parsed);
-
-            const noteCount = parsed.timedEvents.filter(e => e.type === 'note').length;
-            this._setStatus(`✓ Synced (${noteCount} notes) — Soundfonts + 3D notes live!`, '#3fb950');
-            this.piano?._perfCtrl?._emit?.();
-            if (this.opts.onSongChange) this.opts.onSongChange({ videoId, item: this.currentItem, noteCount, hasVeq: true });
-            return;
-          }
-
-          this._setStatus(`▶ Playing video (${label}) — no pianoroll found for this ID.`, '#94a3b8');
-          this.piano?._perfCtrl?._emit?.();
-          if (this.opts.onSongChange) this.opts.onSongChange({ videoId, item: this.currentItem, noteCount: 0, hasVeq: false });
-        } catch (e) {
-          this._setStatus(`▶ Playing video (${label}) — video-only mode.`, '#94a3b8');
-          this.piano?._perfCtrl?._emit?.();
-        }
+        this._setStatus(`▶ Playing video (${label}) — no pianoroll found for this ID.`, '#94a3b8');
+        this.piano?._perfCtrl?._emit?.();
+        this._syncHudTransport();
+        if (this.opts.onSongChange) this.opts.onSongChange({ videoId, item: this.currentItem, noteCount: 0, hasVeq: false });
+      } catch (e) {
+        this._setStatus(`▶ Playing video (${label}) — video-only mode.`, '#94a3b8');
+        this.piano?._perfCtrl?._emit?.();
+        this._syncHudTransport();
       }
+    }
   openDialog(env = null, initialMode = null) {
         if (this.piano && typeof PianoPerformanceKit !== 'undefined') {
           return this.piano.openStudioDialog(env || this.piano._env, 'playlists', {
@@ -1304,26 +1507,27 @@ class GlowTunesBridge {
       }
 
   stop() {
-        if (this.displayMode === 'stage') {
-          this._exitStageVoidMode(true);
-        }
-        this.displayMode = 'window';
-        if (this._floatingHud) this._floatingHud.style.display = 'none';
-        if (this._css3dViewport) this._css3dViewport.style.display = 'none';
-
-        this.piano?.turnOffAllNotes?.();
-        if (this.synchronizer) {
-          try { this.synchronizer.destroy(); } catch (e) {}
-          this.synchronizer = null;
-        }
-        if (this.videoPlayer) {
-          try { this.videoPlayer.destroy(); } catch (e) {}
-          this.videoPlayer = null;
-        }
-        if (typeof VideoEventScheduler !== 'undefined') {
-          try { VideoEventScheduler.stopAndClearQueue(); } catch (e) {}
-        }
+      this._stopHudSyncLoop();
+      if (this.displayMode === 'stage') {
+        this._exitStageVoidMode(true);
       }
+      this.displayMode = 'window';
+      if (this._floatingHud) this._floatingHud.style.display = 'none';
+      if (this._css3dViewport) this._css3dViewport.style.display = 'none';
+
+      this.piano?.turnOffAllNotes?.();
+      if (this.synchronizer) {
+        try { this.synchronizer.destroy(); } catch (e) {}
+        this.synchronizer = null;
+      }
+      if (this.videoPlayer) {
+        try { this.videoPlayer.destroy(); } catch (e) {}
+        this.videoPlayer = null;
+      }
+      if (typeof VideoEventScheduler !== 'undefined') {
+        try { VideoEventScheduler.stopAndClearQueue(); } catch (e) {}
+      }
+    }
   dispose() {
         this.stop();
         this._disposeStageFloor();
@@ -1529,67 +1733,64 @@ class GlowTunesBridge {
       }
 
   _buildStageFloor() {
-        this._disposeStageFloor();
-        const app = this.piano?._app;
-        const THREE = this.piano?.THREE || app?.THREE || globalThis.THREE;
-        if (!app?.scene || !this.piano?.root || !THREE) return null;
+      this._disposeStageFloor();
+      const app = this.piano?._app;
+      const THREE = this.piano?.THREE || app?.THREE || globalThis.THREE;
+      if (!app?.scene || !this.piano?.root || !THREE) return null;
 
-        this.piano.root.updateMatrixWorld(true);
-        const pBox = new THREE.Box3().setFromObject(this.piano.root);
-        const center = pBox.isEmpty() ? new THREE.Vector3() : pBox.getCenter(new THREE.Vector3());
-        const minY = pBox.isEmpty() ? 0 : pBox.min.y;
-        const radius = Math.max(1.15, (pBox.max.x - pBox.min.x) * 1.35);
+      this.piano.root.updateMatrixWorld(true);
+      const pBox = new THREE.Box3().setFromObject(this.piano.root);
+      const center = pBox.isEmpty() ? new THREE.Vector3() : pBox.getCenter(new THREE.Vector3());
+      const minY = pBox.isEmpty() ? 0 : pBox.min.y;
+      const radius = Math.max(1.15, (pBox.max.x - pBox.min.x) * 1.35);
 
-        const g = new THREE.Group();
-        g.name = 'GlowTunesStageFloor';
-        g.position.set(center.x, minY - 0.003, center.z);
+      const g = new THREE.Group();
+      g.name = 'GlowTunesStageFloor';
+      g.position.set(center.x, minY - 0.003, center.z);
 
-        // Translucent smoked-glass stage disc with subtle radial glow so video shines through below
-        const c = document.createElement('canvas');
-        c.width = 256; c.height = 256;
-        const ctx = c.getContext('2d');
-        if (ctx) {
-          const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 126);
-          grad.addColorStop(0.0, 'rgba(8, 14, 28, 0.72)');
-          grad.addColorStop(0.62, 'rgba(10, 18, 36, 0.42)');
-          grad.addColorStop(0.86, 'rgba(56, 189, 248, 0.24)');
-          grad.addColorStop(0.92, 'rgba(56, 189, 248, 0.48)');
-          grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, 256, 256);
-        }
-        const tex = new THREE.CanvasTexture(c);
-        const discMat = new THREE.MeshBasicMaterial({
-          map: tex,
-          transparent: true,
-          depthWrite: false,
-          side: THREE.DoubleSide
-        });
-        const disc = new THREE.Mesh(new THREE.CircleGeometry(radius, 64), discMat);
-        disc.rotation.x = -Math.PI / 2;
-        disc.renderOrder = 1;
-        g.add(disc);
-
-        // Thin neon rim ring
-        const ringMat = new THREE.MeshBasicMaterial({
-          color: 0x38bdf8,
-          transparent: true,
-          opacity: 0.42,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false
-        });
-        const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.89, radius * 0.905, 64), ringMat);
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.y = 0.002;
-        ring.renderOrder = 2;
-        g.add(ring);
-
-        g.visible = Boolean(this.stageKeepFloor);
-        app.scene.add(g);
-        this._stageFloorGroup = g;
-        return g;
+      // Subtle smoked-glass disc (only built when user explicitly toggles Floor: Glass)
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 126);
+        grad.addColorStop(0.0, 'rgba(8, 14, 28, 0.58)');
+        grad.addColorStop(0.68, 'rgba(10, 18, 36, 0.30)');
+        grad.addColorStop(0.90, 'rgba(56, 189, 248, 0.22)');
+        grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 256, 256);
       }
+      const tex = new THREE.CanvasTexture(c);
+      const discMat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(radius, 64), discMat);
+      disc.rotation.x = -Math.PI / 2;
+      disc.renderOrder = 1;
+      g.add(disc);
 
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.32,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.89, radius * 0.905, 64), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.002;
+      ring.renderOrder = 2;
+      g.add(ring);
+
+      g.visible = (this.stageFloorMode === 'glass');
+      app.scene.add(g);
+      this._stageFloorGroup = g;
+      return g;
+    }
   _disposeStageFloor() {
         if (!this._stageFloorGroup) return;
         this._stageFloorGroup.traverse((n) => {
@@ -1606,17 +1807,24 @@ class GlowTunesBridge {
       }
 
   _applyStageSideProps() {
-        if (!this._stageSaved || !Array.isArray(this._stageSaved.accentProps)) return;
+      if (!this._stageSaved) return;
+      if (Array.isArray(this._stageSaved.accentProps)) {
         for (const entry of this._stageSaved.accentProps) {
           if (!entry || !entry.obj) continue;
-          entry.obj.visible = Boolean(this.stageKeepTree);
+          entry.obj.visible = Boolean(this.stageKeepTree) && entry.wasVis;
           const inst = entry.obj.userData?.holoStandInstance || entry.obj.userData?.holoTreeInstance;
-          if (this.stageKeepTree && inst && typeof inst.setEnabled === 'function' && !inst.enabled) {
+          if (this.stageKeepTree && entry.wasVis && inst && typeof inst.setEnabled === 'function' && !inst.enabled) {
             inst.setEnabled(true);
           }
         }
       }
-
+      if (Array.isArray(this._stageSaved.midiSaved)) {
+        for (const entry of this._stageSaved.midiSaved) {
+          if (!entry || !entry.obj) continue;
+          entry.obj.visible = Boolean(this.stageKeepMidi) && entry.wasVis;
+        }
+      }
+    }
   _updateMonitorScreenMeta(title, subtitle) {
         const scene = this.piano?._app?.scene;
         if (!scene) return;
@@ -1680,23 +1888,25 @@ class GlowTunesBridge {
       }
 
   _applyStageFloorMode() {
-        const mode = this.stageFloorMode || 'room';
-        if (this._stageSaved && Array.isArray(this._stageSaved.floorSaved)) {
-          for (const f of this._stageSaved.floorSaved) {
-            if (f?.obj) f.obj.visible = (mode === 'room') && f.wasVis;
-          }
-        }
-        if (this._stageFloorGroup) {
-          this._stageFloorGroup.visible = (mode === 'glass');
-        }
-        if (this._hudEls?.floorBtn) {
-          const labels = { room: '🧱 Floor: Room', glass: '🪞 Floor: Glass', off: '🌌 Floor: Off' };
-          this._hudEls.floorBtn.textContent = labels[mode] || '🧱 Floor';
-          this._hudEls.floorBtn.style.borderColor = mode === 'off' ? '#334155' : '#38bdf8';
-          this._hudEls.floorBtn.style.color = mode === 'off' ? '#94a3b8' : '#7dd3fc';
+      const mode = ['off', 'glass', 'room'].includes(this.stageFloorMode) ? this.stageFloorMode : 'off';
+      this.stageFloorMode = mode;
+      this.stageKeepFloor = mode !== 'off';
+
+      if (this._stageSaved && Array.isArray(this._stageSaved.floorSaved)) {
+        for (const f of this._stageSaved.floorSaved) {
+          if (f?.obj) f.obj.visible = (mode === 'room') && f.wasVis;
         }
       }
-
+      if (this._stageFloorGroup) {
+        this._stageFloorGroup.visible = (mode === 'glass');
+      }
+      if (this._hudEls?.floorBtn) {
+        const labels = { off: '🌌 Floor: Off', glass: '🪞 Floor: Glass', room: '🧱 Floor: Room' };
+        this._hudEls.floorBtn.textContent = labels[mode] || '🌌 Floor: Off';
+        this._hudEls.floorBtn.style.borderColor = mode === 'off' ? '#334155' : '#38bdf8';
+        this._hudEls.floorBtn.style.color = mode === 'off' ? '#94a3b8' : '#7dd3fc';
+      }
+    }
   _stepLiftAnimation(dt) {
         if (!this._liftAnim) return;
         const a = this._liftAnim;
@@ -1757,24 +1967,99 @@ class GlowTunesBridge {
         }
 
   toggleStudioControlsDialog(forceOpen = null) {
-          if (!this.dialog || !this.dialog.element || !this.dialog.element.isConnected) {
-            if (forceOpen === false) return null;
-            return this.piano?.openStudioDialog?.(this.piano?._env, 'perf', {
-              initialMode: this.displayMode,
-              videoCollapsed: true
-            });
-          }
-          this.dialog.element.style.display = '';
-          const shouldExpand = forceOpen === null ? Boolean(this.dialog._minimized) : Boolean(forceOpen);
-          if (shouldExpand) {
-            if (this.dialog._minimized) this.dialog.restore?.();
-            this.dialog.bringToFront?.();
-          } else {
-            if (!this.dialog._minimized) this.dialog.toggleMinimize?.();
-          }
-          this.dialog._studioPanel?._syncDisplayModeUI?.(this.displayMode);
-          return this.dialog;
+      if (!this.dialog || !this.dialog.element || !this.dialog.element.isConnected) {
+        if (forceOpen === false) return null;
+        return this.piano?.openStudioDialog?.(this.piano?._env, 'perf', {
+          initialMode: this.displayMode,
+          videoCollapsed: this.displayMode !== 'window'
+        });
+      }
+      this.dialog.element.style.display = '';
+      const shouldExpand = forceOpen === null ? Boolean(this.dialog._minimized) : Boolean(forceOpen);
+      if (shouldExpand) {
+        if (this.dialog._minimized) this.dialog.restore?.();
+        this.dialog.bringToFront?.();
+        // Keep restored dialog cleanly below the floating HUD in Stage/TV modes
+        if (this.displayMode !== 'window' && this._floatingHud) {
+          setTimeout(() => {
+            const hr = this._floatingHud?.getBoundingClientRect?.();
+            const curTop = parseFloat(this.dialog?.element?.style?.top) || 0;
+            if (hr && curTop < hr.bottom + 8) {
+              this.dialog.element.style.top = `${Math.round(hr.bottom + 8)}px`;
+            }
+          }, 420);
         }
+      } else {
+        if (!this.dialog._minimized) this.dialog.toggleMinimize?.();
+        if (this.dialog._minimized) this.dialog.element.style.zIndex = '100180';
+      }
+      this.dialog._studioPanel?._syncDisplayModeUI?.(this.displayMode);
+      this._syncHudTransport();
+      return this.dialog;
+    }
+  _syncHudTransport() {
+      const h = this._hudEls;
+      if (!h || !this._floatingHud || !this._floatingHud.isConnected) return;
+      const fmtTime = (sec) => {
+        const s = Math.max(0, Math.floor(Number(sec) || 0));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      };
+
+      const vp = this.videoPlayer;
+      const ready = Boolean(vp && vp.isReady);
+      const playing = Boolean(ready && vp.isPlaying && vp.isPlaying());
+      if (h.playPauseBtn) {
+        h.playPauseBtn.textContent = playing ? '⏸' : '▶';
+      }
+      if (h.scrubSl && h.timeLbl) {
+        const dur = ready ? (vp.getDuration?.() || 0) : 0;
+        const cur = ready ? (vp.getCurrentRawTime?.() || 0) : 0;
+        h.scrubSl.disabled = !ready || dur <= 0;
+        if (dur > 0) h.scrubSl.max = String(dur);
+        if (!this._hudScrubbing) {
+          h.scrubSl.value = String(Math.min(dur || 100, cur));
+          h.timeLbl.textContent = `${fmtTime(cur)} / ${fmtTime(dur)}`;
+        }
+      }
+      const ctrl = this.piano?._perfCtrl || null;
+      if (h.volSl && h.muteBtn && ctrl) {
+        const v = ctrl.getVideoVolume();
+        h.volSl.value = String(v);
+        h.muteBtn.textContent = v === 0 ? '🔇' : (v < 40 ? '🔈' : '🔊');
+      }
+      if (h.speedSel && ctrl) {
+        h.speedSel.value = String(ctrl.getPlaybackRate() || 1);
+      }
+      if (h.keysBtn && ctrl) {
+        const on = Boolean(ctrl.isKeyCommandsEnabled?.());
+        h.keysBtn.style.background = on ? '#0c4a6e' : 'rgba(15, 23, 42, 0.88)';
+        h.keysBtn.style.borderColor = on ? '#38bdf8' : '#334155';
+        h.keysBtn.style.color = on ? '#7dd3fc' : '#94a3b8';
+      }
+      if (h.studioBtn && this.dialog) {
+        const expanded = !this.dialog._minimized;
+        h.studioBtn.textContent = expanded ? '▁ Hide Controls' : '🎛️ Controls';
+        h.studioBtn.style.background = expanded ? '#0369a1' : '#1e293b';
+      }
+    }
+
+  _startHudSyncLoop() {
+      this._stopHudSyncLoop();
+      this._hudSyncTimer = setInterval(() => {
+        if (this.displayMode === 'window') {
+          this._stopHudSyncLoop();
+          return;
+        }
+        this._syncHudTransport();
+      }, 250);
+    }
+
+  _stopHudSyncLoop() {
+      if (this._hudSyncTimer) {
+        clearInterval(this._hudSyncTimer);
+        this._hudSyncTimer = null;
+      }
+    }
 }
 
 globalThis.GlowTunesBridge = GlowTunesBridge;

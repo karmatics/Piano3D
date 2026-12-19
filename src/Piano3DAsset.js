@@ -462,59 +462,69 @@ class Piano3DAsset {
     }
 
   async run(env) {
-        const container = (env && env.container) || document.getElementById('app-container') || document.body;
-        container.innerHTML = '';
+      const container = (env && env.container) || document.getElementById('app-container') || document.body;
+      container.innerHTML = '';
 
-        this._app = new ThreeJSLoader(null, {
-          cameraPos: { x: 0.78, y: 0.92, z: 1.56 },
-          cameraTarget: { x: 0, y: 0.42, z: 0 },
-          enableControls: true,
-          lighting: true,
-          environment: true
-        });
-        await this._app.init(container);
+      this._app = new ThreeJSLoader(null, {
+        cameraPos: { x: 0.78, y: 0.92, z: 1.56 },
+        cameraTarget: { x: 0, y: 0.42, z: 0 },
+        enableControls: true,
+        lighting: true,
+        environment: true
+      });
+      await this._app.init(container);
 
-        const THREE = this._app.THREE || globalThis.THREE;
-        if (THREE && !globalThis.THREE) globalThis.THREE = THREE;
-        this._app.scene.background = new THREE.Color(0x0b101b);
+      const THREE = this._app.THREE || globalThis.THREE;
+      if (THREE && !globalThis.THREE) globalThis.THREE = THREE;
+      this._app.scene.background = new THREE.Color(0x0b101b);
 
-        const floor = new THREE.Mesh(
-          new THREE.PlaneGeometry(6, 6),
-          new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.88, metalness: 0.08 })
-        );
-        floor.rotation.x = -Math.PI / 2;
-        floor.receiveShadow = true;
-        this._app.scene.add(floor);
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(6, 6),
+        new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.88, metalness: 0.08 })
+      );
+      floor.name = 'PianoStandaloneFloor';
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      this._app.scene.add(floor);
 
-        const mounted = Piano3DAsset.mountInto(this._app, this._app.scene, {
-          caseStyle: 'wood',
-          showLegs: false,
-          targetWidth: 0.88,
-          whiteKeyHeight: 0.72
-        });
-        mounted._env = env;
-        this._mounted = mounted;
+      const mounted = Piano3DAsset.mountInto(this._app, this._app.scene, {
+        caseStyle: 'wood',
+        showLegs: false,
+        targetWidth: 0.88,
+        whiteKeyHeight: 0.72
+      });
+      mounted._env = env;
+      this._mounted = mounted;
 
-        let lastT = performance.now();
-        this._app.onUpdateCallback = () => {
-          const now = performance.now();
-          const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
-          lastT = now;
-          mounted.update(dt);
-        };
-        this.update = (dt) => mounted.update(dt);
+      let lastT = performance.now();
+      this._app.onUpdateCallback = () => {
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+        lastT = now;
+        mounted.update(dt);
+      };
+      this.update = (dt) => mounted.update(dt);
 
-        Piano3DAsset._setupViewportGlbDrop(container, mounted, env);
-        mounted.openControlsDialog(env);
-
-        try {
-          if (localStorage.getItem('luno_piano3d_midi_listen') === '1') {
-            mounted.setMidiEnabled(true).catch(() => {});
-          }
-        } catch (e) {}
-
-        return mounted;
+      // Hydrate saved music prefs & enable GlowTunes keyboard shortcuts by default
+      if (typeof PianoPerformanceKit !== 'undefined') {
+        const ctrl = PianoPerformanceKit.fromPiano3D(mounted);
+        const prefs = PianoPerformanceKit.loadUserPrefs();
+        if (prefs.keyCommandsEnabled !== false) {
+          ctrl.setKeyCommandsEnabled(true, { skipSave: true });
+        }
       }
+
+      Piano3DAsset._setupViewportGlbDrop(container, mounted, env);
+      mounted.openControlsDialog(env);
+
+      try {
+        if (localStorage.getItem('luno_piano3d_midi_listen') === '1') {
+          mounted.setMidiEnabled(true).catch(() => {});
+        }
+      } catch (e) {}
+
+      return mounted;
+    }
   _initSceneObjects() {
         if (this.root || !this.THREE) return;
         this.root = new this.THREE.Group();
@@ -878,7 +888,10 @@ class Piano3DAsset {
     }
 
   async ensureAudio(opts = {}) {
-      if (this.audioEnabled === undefined) this.audioEnabled = true;
+      if (this.audioEnabled === undefined) {
+        const saved = (typeof PianoPerformanceKit !== 'undefined') ? PianoPerformanceKit.loadUserPrefs() : null;
+        this.audioEnabled = saved ? (saved.autoplay !== false) : true;
+      }
       if (!this._audioHandles) this._audioHandles = new Map();
 
       if (typeof globalThis.InstrumentSounds === 'undefined') {
@@ -906,15 +919,21 @@ class Piano3DAsset {
 
       if (!this.instruments) {
         this.instruments = new globalThis.InstrumentSounds(opts);
-        const defaultMain = opts.instrument || this._preferredInstrument || 'Piano';
-        const defaultSecond = opts.secondInstrument || 'Vibes';
+        const savedPrefs = (typeof PianoPerformanceKit !== 'undefined') ? PianoPerformanceKit.loadUserPrefs() : null;
+        const t0Pref = this._preferredTracks?.[0] || savedPrefs?.tracks?.[0] || null;
+        const t1Pref = this._preferredTracks?.[1] || savedPrefs?.tracks?.[1] || null;
+
+        const defaultMain = opts.instrument || this._preferredInstrument || t0Pref?.instrument || 'Piano';
+        const defaultSecond = opts.secondInstrument || t1Pref?.instrument || 'Vibes';
         if (this.instruments.tracks && this.instruments.tracks[0]) {
           this.instruments.tracks[0].instrument = defaultMain;
-          this.instruments.tracks[0].volume = opts.volume !== undefined ? opts.volume : 6.0;
+          this.instruments.tracks[0].volume = opts.volume !== undefined ? opts.volume : (t0Pref?.volume !== undefined ? Number(t0Pref.volume) : 6.0);
+          this.instruments.tracks[0].octaveShift = t0Pref?.octaveShift !== undefined ? (parseInt(t0Pref.octaveShift, 10) || 0) : 0;
         }
         if (this.instruments.tracks && this.instruments.tracks[1]) {
           this.instruments.tracks[1].instrument = defaultSecond;
-          this.instruments.tracks[1].volume = opts.volume !== undefined ? opts.volume : 5.5;
+          this.instruments.tracks[1].volume = opts.volume !== undefined ? opts.volume : (t1Pref?.volume !== undefined ? Number(t1Pref.volume) : 3.0);
+          this.instruments.tracks[1].octaveShift = t1Pref?.octaveShift !== undefined ? (parseInt(t1Pref.octaveShift, 10) || 0) : 0;
         }
       }
 
@@ -924,10 +943,13 @@ class Piano3DAsset {
       if (this.instruments.wafPlayer && !this.instruments.wafPlayer.activePresets?.[t0Inst]) {
         this.instruments.setActiveInstrument(t0Inst).catch(() => {});
       }
+      const t1Inst = this.instruments.tracks?.[1]?.instrument;
+      if (t1Inst && this.instruments.wafPlayer && !this.instruments.wafPlayer.activePresets?.[t1Inst]) {
+        this.instruments.setTrackInstrument(1, t1Inst).catch(() => {});
+      }
 
       return this.instruments;
     }
-
   noteOn(midiCode, velocity = 96, trackId = 0) {
       if (this.audioEnabled === false || !this.instruments) return null;
       try {
