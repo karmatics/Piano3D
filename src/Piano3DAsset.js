@@ -412,119 +412,129 @@ class Piano3DAsset {
       }
 
   dispose() {
-          this._demoState = null;
-          if (this._unsubMidi) {
-            try { this._unsubMidi(); } catch (e) {}
-            this._unsubMidi = null;
+            this._demoState = null;
+            if (this._perfCtrl?._pianoUiMode) {
+              try { this._perfCtrl._pianoUiMode.destroy(); } catch (e) {}
+              this._perfCtrl._pianoUiMode = null;
+            }
+            if (this._unsubMidi) {
+              try { this._unsubMidi(); } catch (e) {}
+              this._unsubMidi = null;
+            }
+            if (this._midiPanelInstance?.destroy) {
+              try { this._midiPanelInstance.destroy(); } catch (e) {}
+              this._midiPanelInstance = null;
+            }
+            if (this._keyCommandsScope) {
+              try { this._keyCommandsScope.destroy(); } catch (e) {}
+              this._keyCommandsScope = null;
+            }
+            if (this._glowBridge) {
+              this._glowBridge.dispose();
+              this._glowBridge = null;
+            }
+            if (this._glbLab) {
+              this._glbLab.dispose();
+              this._glbLab = null;
+            }
+            if (this.hologramProjector) {
+              this.hologramProjector.dispose();
+              this.hologramProjector = null;
+            }
+            if (this.effects) {
+              this.effects.dispose();
+              this.effects = null;
+            }
+            if (this.fallingNotes) {
+              this.fallingNotes.dispose();
+              this.fallingNotes = null;
+            }
+            this.turnOffAllNotes();
+            if (this.caseGroup) this._disposeObject(this.caseGroup);
+            if (this.keybedGroup) this._disposeObject(this.keybedGroup);
+            if (this.root && this.root.parent) this.root.parent.remove(this.root);
           }
-          if (this._midiPanelInstance?.destroy) {
-            try { this._midiPanelInstance.destroy(); } catch (e) {}
-            this._midiPanelInstance = null;
-          }
-          if (this._keyCommandsScope) {
-            try { this._keyCommandsScope.destroy(); } catch (e) {}
-            this._keyCommandsScope = null;
-          }
-          if (this._glowBridge) {
-            this._glowBridge.dispose();
-            this._glowBridge = null;
-          }
-          if (this._glbLab) {
-            this._glbLab.dispose();
-            this._glbLab = null;
-          }
-          if (this.hologramProjector) {
-            this.hologramProjector.dispose();
-            this.hologramProjector = null;
-          }
-          if (this.effects) {
-            this.effects.dispose();
-            this.effects = null;
-          }
-          if (this.fallingNotes) {
-            this.fallingNotes.dispose();
-            this.fallingNotes = null;
-          }
-          this.turnOffAllNotes();
-          if (this.caseGroup) this._disposeObject(this.caseGroup);
-          if (this.keybedGroup) this._disposeObject(this.keybedGroup);
-          if (this.root && this.root.parent) this.root.parent.remove(this.root);
-        }
+
   static mountInto(appOrThree, parent, opts = {}) {
-      const THREE = appOrThree?.THREE || appOrThree || globalThis.THREE;
-      const inst = new Piano3DAsset(THREE, opts);
-      if (appOrThree && appOrThree.scene) inst._app = appOrThree;
-      if (Array.isArray(opts.position)) inst.root.position.set(...opts.position);
-      if (opts.rotationY) inst.root.rotation.y = opts.rotationY;
-      if (opts.scale) inst.root.scale.setScalar(opts.scale);
-      if (parent) parent.add(inst.root);
-      return inst;
-    }
-
-  async run(env) {
-      const container = (env && env.container) || document.getElementById('app-container') || document.body;
-      container.innerHTML = '';
-
-      this._app = new ThreeJSLoader(null, {
-        cameraPos: { x: 0.78, y: 0.92, z: 1.56 },
-        cameraTarget: { x: 0, y: 0.42, z: 0 },
-        enableControls: true,
-        lighting: true,
-        environment: true
-      });
-      await this._app.init(container);
-
-      const THREE = this._app.THREE || globalThis.THREE;
-      if (THREE && !globalThis.THREE) globalThis.THREE = THREE;
-      this._app.scene.background = new THREE.Color(0x0b101b);
-
-      const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(6, 6),
-        new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.88, metalness: 0.08 })
-      );
-      floor.name = 'PianoStandaloneFloor';
-      floor.rotation.x = -Math.PI / 2;
-      floor.receiveShadow = true;
-      this._app.scene.add(floor);
-
-      const mounted = Piano3DAsset.mountInto(this._app, this._app.scene, {
-        caseStyle: 'wood',
-        showLegs: false,
-        targetWidth: 0.88,
-        whiteKeyHeight: 0.72
-      });
-      mounted._env = env;
-      this._mounted = mounted;
-
-      let lastT = performance.now();
-      this._app.onUpdateCallback = () => {
-        const now = performance.now();
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
-        lastT = now;
-        mounted.update(dt);
-      };
-      this.update = (dt) => mounted.update(dt);
-
-      // Hydrate saved music prefs & enable GlowTunes keyboard shortcuts by default
-      if (typeof PianoPerformanceKit !== 'undefined') {
-        const ctrl = PianoPerformanceKit.fromPiano3D(mounted);
-        const prefs = PianoPerformanceKit.loadUserPrefs();
-        if (prefs.keyCommandsEnabled !== false) {
-          ctrl.setKeyCommandsEnabled(true, { skipSave: true });
+        const THREE = appOrThree?.THREE || appOrThree || globalThis.THREE;
+        const inst = new Piano3DAsset(THREE, opts);
+        if (appOrThree && appOrThree.scene) inst._app = appOrThree;
+        if (Array.isArray(opts.position)) inst.root.position.set(...opts.position);
+        if (opts.rotationY) inst.root.rotation.y = opts.rotationY;
+        if (opts.scale) inst.root.scale.setScalar(opts.scale);
+        if (parent) parent.add(inst.root);
+        // Optional zero-load restore in Workshop & standalone (loads 0 bytes if user hasn't enabled Piano UI Mode)
+        if (inst._app && typeof globalThis.PianoPerformanceKit?.maybeRestorePianoUiMode === 'function') {
+          globalThis.PianoPerformanceKit.maybeRestorePianoUiMode(globalThis.PianoPerformanceKit.fromPiano3D(inst)).catch(() => {});
         }
+        return inst;
       }
+  async run(env) {
+        const container = (env && env.container) || document.getElementById('app-container') || document.body;
+        container.innerHTML = '';
 
-      Piano3DAsset._setupViewportGlbDrop(container, mounted, env);
-      mounted.openControlsDialog(env);
+        this._app = new ThreeJSLoader(null, {
+          cameraPos: { x: 0.78, y: 0.92, z: 1.56 },
+          cameraTarget: { x: 0, y: 0.42, z: 0 },
+          enableControls: true,
+          lighting: true,
+          environment: true
+        });
+        await this._app.init(container);
 
-      try {
-        if (localStorage.getItem('luno_piano3d_midi_listen') === '1') {
-          mounted.setMidiEnabled(true).catch(() => {});
+        const THREE = this._app.THREE || globalThis.THREE;
+        if (THREE && !globalThis.THREE) globalThis.THREE = THREE;
+        this._app.scene.background = new THREE.Color(0x0b101b);
+
+        const floor = new THREE.Mesh(
+          new THREE.PlaneGeometry(6, 6),
+          new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.88, metalness: 0.08 })
+        );
+        floor.name = 'PianoStandaloneFloor';
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        this._app.scene.add(floor);
+
+        const mounted = Piano3DAsset.mountInto(this._app, this._app.scene, {
+          caseStyle: 'wood',
+          showLegs: false,
+          targetWidth: 0.88,
+          whiteKeyHeight: 0.72
+        });
+        mounted._env = env;
+        this._mounted = mounted;
+
+        let lastT = performance.now();
+        this._app.onUpdateCallback = () => {
+          const now = performance.now();
+          const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+          lastT = now;
+          mounted.update(dt);
+        };
+        this.update = (dt) => mounted.update(dt);
+
+        // Hydrate saved music prefs & enable GlowTunes keyboard shortcuts by default
+        if (typeof PianoPerformanceKit !== 'undefined') {
+          const ctrl = PianoPerformanceKit.fromPiano3D(mounted);
+          const prefs = PianoPerformanceKit.loadUserPrefs();
+          if (prefs.keyCommandsEnabled !== false) {
+            ctrl.setKeyCommandsEnabled(true, { skipSave: true });
+          }
+          // Strictly optional lazy-restore (loads 0 bytes if user hasn't enabled Piano UI Mode)
+          PianoPerformanceKit.maybeRestorePianoUiMode?.(ctrl).catch(() => {});
         }
-      } catch (e) {}
 
-      return mounted;
-    }
+        Piano3DAsset._setupViewportGlbDrop(container, mounted, env);
+        mounted.openControlsDialog(env);
+
+        try {
+          if (localStorage.getItem('luno_piano3d_midi_listen') === '1') {
+            mounted.setMidiEnabled(true).catch(() => {});
+          }
+        } catch (e) {}
+
+        return mounted;
+      }
   _initSceneObjects() {
         if (this.root || !this.THREE) return;
         this.root = new this.THREE.Group();
@@ -1382,91 +1392,92 @@ class Piano3DAsset {
         }
 
   _dispatchPanelControlAction(ctrl, info = {}) {
-          if (!ctrl || !this._panelModel) return;
-          const perf = typeof PianoPerformanceKit !== 'undefined' ? PianoPerformanceKit.fromPiano3D(this) : null;
+            if (!ctrl || !this._panelModel) return;
+            if (this._perfCtrl?._pianoUiMode?.active && this._perfCtrl._pianoUiMode.handleHardwarePanelControl?.(ctrl, info)) {
+              return;
+            }
+            const perf = typeof PianoPerformanceKit !== 'undefined' ? PianoPerformanceKit.fromPiano3D(this) : null;
 
-          let line1 = null, line2 = 'PIANO3D';
-          if (ctrl.id === 'touch_fader') {
-            const v10 = Number((ctrl.value * 10).toFixed(1));
-            line1 = `VOL ${Math.round(ctrl.value * 127)}`;
-            line2 = `TRK ${v10}`;
-            perf?.setTrackVolume?.(0, v10);
-            if (perf?.isSplitActive?.()) perf.setTrackVolume(1, Math.max(0, v10 * 0.75));
-          } else if (ctrl.id === 'jog_encoder') {
-            line1 = `JOG ${Math.round(ctrl.value * 127)}`;
-            if (perf?.isVideoReady?.() && info.rawDelta) {
-              perf.seekBy(info.rawDelta * 1.2);
-              line2 = 'SCRUB';
-            } else if (this.fallingNotes) {
-              const spd = 0.25 + ctrl.value * 1.75;
-              this.fallingNotes.setTimeScale(spd);
-              line2 = `${spd.toFixed(2)}x`;
-            }
-          } else if (ctrl.id === 'mod_wheel') {
-            const inten = 0.2 + ctrl.value * 1.6;
-            this.setFxIntensity?.(inten);
-            line1 = `FX ${Math.round(ctrl.value * 127)}`;
-            line2 = `${Math.round(inten * 100)}%`;
-          } else if (ctrl.id === 'pitch_wheel') {
-            const semi = Math.round((ctrl.value - 0.5) * 4);
-            line1 = `PB ${semi >= 0 ? '+' : ''}${semi}`;
-            if (perf && semi !== perf.getTranspose()) {
-              // Live pitch bend display feedback
-              line2 = 'BEND';
-            }
-          } else if (info.event === 'press') {
-            line1 = (ctrl.panelLabel || ctrl.capText || ctrl.id).toUpperCase().slice(0, 7);
-            line2 = ctrl.lit ? 'ON' : 'OFF';
-            if (info.source !== 'midi') {
-              this._panelMidiBridge?.sendFeedback?.(ctrl.id, { lit: ctrl.lit });
+            let line1 = null, line2 = 'PIANO3D';
+            if (ctrl.id === 'touch_fader') {
+              const v10 = Number((ctrl.value * 10).toFixed(1));
+              line1 = `VOL ${Math.round(ctrl.value * 127)}`;
+              line2 = `TRK ${v10}`;
+              perf?.setTrackVolume?.(0, v10);
+              if (perf?.isSplitActive?.()) perf.setTrackVolume(1, Math.max(0, v10 * 0.75));
+            } else if (ctrl.id === 'jog_encoder') {
+              line1 = `JOG ${Math.round(ctrl.value * 127)}`;
+              if (perf?.isVideoReady?.() && info.rawDelta) {
+                perf.seekBy(info.rawDelta * 1.2);
+                line2 = 'SCRUB';
+              } else if (this.fallingNotes) {
+                const spd = 0.25 + ctrl.value * 1.75;
+                this.fallingNotes.setTimeScale(spd);
+                line2 = `${spd.toFixed(2)}x`;
+              }
+            } else if (ctrl.id === 'mod_wheel') {
+              const inten = 0.2 + ctrl.value * 1.6;
+              this.setFxIntensity?.(inten);
+              line1 = `FX ${Math.round(ctrl.value * 127)}`;
+              line2 = `${Math.round(inten * 100)}%`;
+            } else if (ctrl.id === 'pitch_wheel') {
+              const semi = Math.round((ctrl.value - 0.5) * 4);
+              line1 = `PB ${semi >= 0 ? '+' : ''}${semi}`;
+              if (perf && semi !== perf.getTranspose()) {
+                line2 = 'BEND';
+              }
+            } else if (info.event === 'press') {
+              line1 = (ctrl.panelLabel || ctrl.capText || ctrl.id).toUpperCase().slice(0, 7);
+              line2 = ctrl.lit ? 'ON' : 'OFF';
+              if (info.source !== 'midi') {
+                this._panelMidiBridge?.sendFeedback?.(ctrl.id, { lit: ctrl.lit });
+              }
+
+              if (ctrl.id === 'play') {
+                if (perf?.isVideoReady?.()) perf.togglePlayPause();
+                else this.playDemo();
+              } else if (ctrl.id === 'stop') {
+                this.stopDemo();
+                if (perf?.isPlaying?.()) perf.togglePlayPause();
+                this.turnOffAllNotes();
+              } else if (ctrl.id === 'rewind') {
+                perf?.seekBy?.(-10);
+              } else if (ctrl.id === 'ff') {
+                perf?.seekBy?.(10);
+              } else if (ctrl.id === 'read') {
+                perf?.setAutoplay?.(!perf.getAutoplay());
+              } else if (ctrl.id === 'flip') {
+                perf?.swapTracks?.();
+              } else if (ctrl.id === 'oct_up') {
+                const s = (perf?.getTrack?.(0)?.octaveShift || 0) + 1;
+                perf?.setTrackOctave?.(0, s);
+              } else if (ctrl.id === 'oct_down') {
+                const s = (perf?.getTrack?.(0)?.octaveShift || 0) - 1;
+                perf?.setTrackOctave?.(0, s);
+              } else if (ctrl.id === 'trans') {
+                const nxt = (perf?.getTranspose?.() || 0) + 1;
+                perf?.setTranspose?.(nxt > 6 ? -6 : nxt);
+              } else if (ctrl.id === 'jog') {
+                if (this.effects) {
+                  const mode = this.effects.cycleMode();
+                  line2 = mode.toUpperCase();
+                }
+              } else if (ctrl.id === 'loop') {
+                if (perf) {
+                  if (perf.isSplitActive()) perf.mergeTracks();
+                  else perf.splitTracks('smart', perf.getSplitPitch());
+                }
+              } else if (ctrl.id === 'program') {
+                this.toggleHologramProjector();
+              }
             }
 
-            if (ctrl.id === 'play') {
-              if (perf?.isVideoReady?.()) perf.togglePlayPause();
-              else this.playDemo();
-            } else if (ctrl.id === 'stop') {
-              this.stopDemo();
-              if (perf?.isPlaying?.()) perf.togglePlayPause();
-              this.turnOffAllNotes();
-            } else if (ctrl.id === 'rewind') {
-              perf?.seekBy?.(-10);
-            } else if (ctrl.id === 'ff') {
-              perf?.seekBy?.(10);
-            } else if (ctrl.id === 'read') {
-              perf?.setAutoplay?.(!perf.getAutoplay());
-            } else if (ctrl.id === 'flip') {
-              perf?.swapTracks?.();
-            } else if (ctrl.id === 'oct_up') {
-              const s = (perf?.getTrack?.(0)?.octaveShift || 0) + 1;
-              perf?.setTrackOctave?.(0, s);
-            } else if (ctrl.id === 'oct_down') {
-              const s = (perf?.getTrack?.(0)?.octaveShift || 0) - 1;
-              perf?.setTrackOctave?.(0, s);
-            } else if (ctrl.id === 'trans') {
-              const nxt = (perf?.getTranspose?.() || 0) + 1;
-              perf?.setTranspose?.(nxt > 6 ? -6 : nxt);
-            } else if (ctrl.id === 'jog') {
-              if (this.effects) {
-                const mode = this.effects.cycleMode();
-                line2 = mode.toUpperCase();
-              }
-            } else if (ctrl.id === 'loop') {
-              if (perf) {
-                if (perf.isSplitActive()) perf.mergeTracks();
-                else perf.splitTracks('smart', perf.getSplitPitch());
-              }
-            } else if (ctrl.id === 'program') {
-              this.toggleHologramProjector();
+            if (line1 !== null) {
+              this._panelModel.display.lines = [line1, line2];
+              this._panelBuilder?.setDisplayText?.(line1, line2);
+              this._panelSvgRenderer?.setDisplayText?.(line1, line2);
             }
           }
-
-          if (line1 !== null) {
-            this._panelModel.display.lines = [line1, line2];
-            this._panelBuilder?.setDisplayText?.(line1, line2);
-            this._panelSvgRenderer?.setDisplayText?.(line1, line2);
-          }
-        }
-
   _setupEmbeddedPanelPointerEvents() {
           if (this._panelPointerCleanup) {
             this._panelPointerCleanup();

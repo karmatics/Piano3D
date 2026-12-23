@@ -15,11 +15,19 @@
     table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
     th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid #1e293b; vertical-align: top; }
     th { color: #94a3b8; }
+    a { color: #38bdf8; }
   </style>
 </head>
 <body>
   <h1>Piano3D &amp; GlowTunes — Architectural Handoff for Deep 3D / GLB Work</h1>
   <p>This dossier summarizes the verified cross-project architecture so a larger LLM can focus immediately on the tricky 3D geometry, GLB cleanup, selective mirroring, wood-grain material transfer, and horizontal note-highway clearance without re-scanning the entire workspace.</p>
+
+  <div class="card">
+    <h3>Related Architecture Blueprints</h3>
+    <ul>
+      <li><strong>Piano UI Mode (Chromatic 7/12-Key Command Interface):</strong> See <a href="piano-ui-mode-architecture.html"><code>Piano3D/docs/piano-ui-mode-architecture.html</code></a> for the full walk-up gesture recognizer (downward glissando + wake chord), 7-color + 5-bi-color-striped-black-key menu tree, SVG + optional Mini-3D hologram overlay design, and zero-load decoupled plugin architecture (<code>Library/piano_ui/</code>) shared by <code>AardvarkPlaylist</code> and <code>Piano3D</code>.</li>
+    </ul>
+  </div>
 
   <div class="card warn">
     <h3>Immediate Prerequisites &amp; Warnings</h3>

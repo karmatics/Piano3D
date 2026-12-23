@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Piano UI Mode — Chromatic 7/12-Key Command Interface Architecture</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --surface: #0d1424;
+      --surface-2: #121c30;
+      --border: #1e2d4a;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #a855f7;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 20% 0%, #0f1b33 0%, var(--bg) 55%);
+      color: var(--text);
+      margin: 0 auto;
+      max-width: 1080px;
+      padding: 28px 20px 64px;
+      line-height: 1.55;
+    }
+    h1, h2, h3, h4 { color: #f8fafc; margin-top: 0; }
+    h1 {
+      font-size: 2rem;
+      background: linear-gradient(90deg, #ff4d4d, #ff9f1c, #ffe066, #4ade80, #38bdf8, #a855f7, #f472b6);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 8px;
+    }
+    h2 {
+      color: var(--accent);
+      font-size: 1.32rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 6px;
+      margin-top: 26px;
+    }
+    h3 { color: #bae6fd; font-size: 1.04rem; margin-top: 16px; margin-bottom: 8px; }
+    p { margin: 8px 0 12px; }
+    ul, ol { margin: 6px 0 12px; padding-left: 22px; }
+    li { margin-bottom: 5px; }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: #060a12;
+      color: #a5f3fc;
+      border: 1px solid #1b2842;
+      border-radius: 6px;
+    }
+    code { padding: 1px 6px; font-size: 0.89em; }
+    pre { padding: 12px 14px; overflow-x: auto; font-size: 12.5px; line-height: 1.45; }
+    .subtitle { color: var(--muted); font-size: 1rem; margin-bottom: 18px; }
+    .card {
+      background: linear-gradient(180deg, rgba(16, 25, 44, 0.92), rgba(11, 17, 30, 0.96));
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin: 16px 0;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+    .callout {
+      border-left: 4px solid var(--accent);
+      background: rgba(14, 165, 233, 0.08);
+      padding: 12px 15px;
+      border-radius: 0 8px 8px 0;
+      margin: 12px 0;
+    }
+    .callout.warn {
+      border-left-color: var(--warn);
+      background: rgba(251, 191, 36, 0.08);
+    }
+    .callout.ok {
+      border-left-color: var(--ok);
+      background: rgba(74, 222, 128, 0.08);
+    }
+    .badge-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+      background: #132038; border: 1px solid #263b61; color: #bae6fd;
+    }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+    table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #1b2842; vertical-align: top; }
+    th { color: #94a3b8; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; background: rgba(6, 10, 18, 0.55); }
+    .swatch {
+      display: inline-block; width: 22px; height: 14px; border-radius: 4px;
+      vertical-align: middle; margin-right: 6px; border: 1px solid rgba(255,255,255,0.35);
+    }
+    .svg-stage {
+      background: radial-gradient(ellipse at 50% 20%, #111e38 0%, #060912 80%);
+      border: 1px solid #24385c;
+      border-radius: 14px;
+      padding: 16px;
+      margin: 14px 0;
+      text-align: center;
+    }
+    .svg-caption { font-size: 12px; color: var(--muted); margin-top: 10px; }
+    .pill {
+      display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 11px;
+      font-weight: 700; font-family: ui-monospace, monospace;
+    }
+    .pill-white { background: #1e293b; color: #f8fafc; border: 1px solid #475569; }
+    .pill-black { background: #090d16; color: #fde68a; border: 1px solid #78350f; }
+    .step-num {
+      display: inline-flex; width: 24px; height: 24px; border-radius: 50%;
+      align-items: center; justify-content: center; background: #0284c7; color: #fff;
+      font-weight: 800; font-size: 12px; margin-right: 8px; flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <h1>Piano UI Mode — Chromatic 7/12-Key Command Interface</h1>
+  <p class="subtitle">
+    Architectural blueprint, gesture-detection spec, visual HUD design, and zero-coupling plugin plan for driving
+    <code>AardvarkPlaylist</code> and <code>Piano3D</code> (2D or 3D) directly from any MIDI piano keyboard.
+  </p>
+
+  <div class="badge-row">
+    <span class="badge">🌈 7 Rainbow White Keys + 5 Bi-Color Striped Black Keys</span>
+    <span class="badge">✨ Walk-Up Glissando + Chord Wake Gesture</span>
+    <span class="badge">⚡ &lt;1ms Muscle-Memory Menu Navigation</span>
+    <span class="badge">🔌 100% Decoupled / Lazy-Loaded / Zero-Footprint When Off</span>
+    <span class="badge">📐 SVG-First HUD + Optional Mini-3D Hologram Overlay</span>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 1: VISION & DESIGN PILLARS                                    -->
+  <!-- ===================================================================== -->
+  <div class="card">
+    <h2>1. Core Vision &amp; Experience Flow</h2>
+    <p>
+      Imagine walking up to your connected MIDI piano across the room while <strong>AardvarkPlaylist</strong> or
+      <strong>Piano3D</strong> is open. You do not walk over to the mouse or QWERTY keyboard. Instead:
+    </p>
+    <ol>
+      <li><strong>Natural Walk-Up Detection:</strong> The system notices the piano has been quiet for a bit and is now being played.</li>
+      <li><strong>Signature Wake Gesture:</strong> You sweep a quick <strong>downward glissando</strong> (high to low, any octave) and land directly on a <strong>wake chord</strong> (pure C Major triad <code>C–E–G</code> = <code>{0, 4, 7}</code> in any octave or inversion, with zero stray notes).</li>
+      <li><strong>Instant Sound Cutoff ("You Meant UI Mode!"):</strong> During the split second of the glissando and chord, notes briefly sound/light up normally. The exact millisecond the chord lands, the system <em>cuts all note audio and key lights immediately</em>, intercepts further MIDI keys, and blooms into a stunning <strong>Chromatic Command Overlay</strong>.</li>
+      <li><strong>Fast, Octave-Agnostic Control:</strong> Every key in any octave maps by pitch class (<code>midi % 12</code>) to one of the <strong>7 GlowTunes rainbow colors</strong> (white keys) and <strong>5 dual-color striped black keys</strong>. Beginners navigate effortlessly by color; experts feel the 2-and-3 black key groupings without looking and fire 2-note command combos at musical speed.</li>
+      <li><strong>Seamless Return to Play:</strong> Press <strong>Red (C)</strong> at the root screen (or let the gentle inactivity ring expire, or press <code>Esc</code>) and UI Mode vanishes — returning your piano instantaneously to live playing.</li>
+    </ol>
+
+    <div class="callout ok">
+      <strong>Hard Architectural Guarantee — Easy Removal &amp; Zero-Load When Off:</strong>
+      Piano UI Mode is designed as a strictly standalone plugin under <code>Library/piano_ui/</code>. Neither
+      <code>AardvarkPlaylist</code> nor <code>Piano3D</code> hard-depends on it. When disabled (or if the URL kill-switch
+      <code>?pianoUi=0</code> is set), <strong>none of its code is even fetched or loaded</strong>, zero MIDI handlers are attached, and zero DOM/WebGL objects are created.
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 2: VISUAL CONCEPT MOCKUP (SVG CHROMATIC COMMAND DOCK)         -->
+  <!-- ===================================================================== -->
+  <div class="card">
+    <h2>2. Visual Interface Design — SVG-First &amp; Optional Mini-3D Hologram</h2>
+    <p>
+      To make the interface look <strong>genuinely stunning</strong> while remaining blazingly fast across both 2D
+      <code>AardvarkPlaylist</code> and 3D <code>Piano3D</code> / <code>Workshop</code> scenes, we decouple the
+      <strong>Menu State / ViewModel</strong> from the <strong>Renderer</strong> and support two visual tiers:
+    </p>
+    <ul>
+      <li><strong>Tier 1 (Phase 1 — Interactive SVG "Chromatic Command Dock"):</strong> A dark-glass floating cockpit rendered in crisp vector SVG. Mirrors the exact physical 1-octave keyboard layout (7 glowing rainbow white-key action cards + 5 elevated bi-color striped black-key power shortcuts in their true 2-and-3 tactile clusters). Zero WebGL overhead, &lt;1ms redraws, mouse/touch clickable for learning &amp; demos.</li>
+      <li><strong>Tier 2 (Phase 3 — Floating "Mini-3D Hologram" Overlay):</strong> An optional lazy-loaded transparent Three.js mini-canvas (or in-scene projection above the keybed) showing a gently tilted crystal 1-octave 3D keyboard with holographic action cards rising out of the keys like <code>HologramProjector3D</code> and neon strike shockwaves from <code>PianoEffects3D</code>.</li>
+    </ul>
+
+    <div class="svg-stage">
+      <svg viewBox="0 0 920 340" width="100%" style="max-width:880px; height:auto; display:block; margin:0 auto;" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="bgGlass" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#0f172a" stop-opacity="0.96"/>
+            <stop offset="100%" stop-color="#070b14" stop-opacity="0.98"/>
+          </linearGradient>
+          <linearGradient id="rainbowLine" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#ff0000"/>
+            <stop offset="17%" stop-color="#ff8800"/>
+            <stop offset="33%" stop-color="#ffff00"/>
+            <stop offset="50%" stop-color="#00ff00"/>
+            <stop offset="67%" stop-color="#0088ff"/>
+            <stop offset="83%" stop-color="#6600ff"/>
+            <stop offset="100%" stop-color="#ff00ff"/>
+          </linearGradient>
+          <!-- Diagonal Dual-Color Stripes for the 5 Black Keys -->
+          <pattern id="stripeCs" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+            <rect width="7" height="14" fill="#ff0000"/>
+            <rect x="7" width="7" height="14" fill="#ff8800"/>
+          </pattern>
+          <pattern id="stripeDs" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+            <rect width="7" height="14" fill="#ff8800"/>
+            <rect x="7" width="7" height="14" fill="#ffff00"/>
+          </pattern>
+          <pattern id="stripeFs" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+            <rect width="7" height="14" fill="#00ff00"/>
+            <rect x="7" width="7" height="14" fill="#0088ff"/>
+          </pattern>
+          <pattern id="stripeGs" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+            <rect width="7" height="14" fill="#0088ff"/>
+            <rect x="7" width="7" height="14" fill="#6600ff"/>
+          </pattern>
+          <pattern id="stripeAs" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+            <rect width="7" height="14" fill="#6600ff"/>
+            <rect x="7" width="7" height="14" fill="#ff00ff"/>
+          </pattern>
+          <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="4" result="blur"/>
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+        </defs>
+
+        <!-- Outer Cockpit Frame -->
+        <rect x="8" y="8" width="904" height="324" rx="18" fill="url(#bgGlass)" stroke="#23375a" stroke-width="2"/>
+        <rect x="10" y="8" width="900" height="3" rx="2" fill="url(#rainbowLine)" opacity="0.9"/>
+
+        <!-- Top Telemetry Header -->
+        <circle cx="34" cy="36" r="6" fill="#4ade80" filter="url(#softGlow)"/>
+        <text x="48" y="41" fill="#f8fafc" font-family="ui-monospace, monospace" font-size="14" font-weight="700">PIANO UI MODE</text>
+        <rect x="176" y="23" width="136" height="24" rx="12" fill="#0c2238" stroke="#38bdf8" stroke-width="1"/>
+        <text x="244" y="39" text-anchor="middle" fill="#7dd3fc" font-family="ui-monospace, monospace" font-size="11" font-weight="700">HOME (ANY OCTAVE)</text>
+        <text x="334" y="40" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="12">Notes Muted • Strike any color key (or black shortcut) to drive Aardvark / Piano3D</text>
+        <rect x="816" y="23" width="76" height="24" rx="12" fill="#1e293b" stroke="#334155"/>
+        <text x="854" y="39" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">18s • ESC</text>
+
+        <!-- 7 White Key Action Cards (Bottom Layer) -->
+        <!-- C: Red -->
+        <g transform="translate(24, 152)">
+          <rect width="118" height="162" rx="12" fill="#1a090c" stroke="#ff0000" stroke-width="2.5"/>
+          <rect x="0" y="0" width="118" height="14" rx="6" fill="#ff0000"/>
+          <text x="59" y="54" text-anchor="middle" fill="#ff4d4d" font-size="24">✕</text>
+          <text x="59" y="86" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="15" font-weight="700">EXIT</text>
+          <text x="59" y="106" text-anchor="middle" fill="#fca5a5" font-family="system-ui, sans-serif" font-size="11">Back to Play</text>
+          <rect x="37" y="128" width="44" height="22" rx="6" fill="#ff0000" opacity="0.22" stroke="#ff0000"/>
+          <text x="59" y="143" text-anchor="middle" fill="#fecaca" font-family="ui-monospace, monospace" font-size="11" font-weight="700">C • RED</text>
+        </g>
+
+        <!-- D: Orange -->
+        <g transform="translate(150, 152)">
+          <rect width="118" height="162" rx="12" fill="#1c1106" stroke="#ff8800" stroke-width="2.5"/>
+          <rect x="0" y="0" width="118" height="14" rx="6" fill="#ff8800"/>
+          <text x="59" y="54" text-anchor="middle" fill="#ff9f1c" font-size="24">🔊</text>
+          <text x="59" y="86" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="15" font-weight="700">VOLUME</text>
+          <text x="59" y="106" text-anchor="middle" fill="#fdba74" font-family="system-ui, sans-serif" font-size="11">Vid / Inst / T / B</text>
+          <rect x="30" y="128" width="58" height="22" rx="6" fill="#ff8800" opacity="0.22" stroke="#ff8800"/>
+          <text x="59" y="143" text-anchor="middle" fill="#fed7aa" font-family="ui-monospace, monospace" font-size="11" font-weight="700">D • ORG</text>
+        </g>
+
+        <!-- E: Yellow -->
+        <g transform="translate(276, 152)">
+          <rect width="118" height="162" rx="12" fill="#1a1806" stroke="#ffff00" stroke-width="2.5"/>
+          <rect x="0" y="0" width="118" height="14" rx="6" fill="#ffff00"/>
+          <text x="59" y="54" text-anchor="middle" fill="#facc15" font-size="24">⏩</text>
+          <text x="59" y="86" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="15" font-weight="700">JUMP</text>
+          <text x="59" y="106" text-anchor="middle" fill="#fef08a" font-family="system-ui, sans-serif" font-size="11">Seek / Start / End</text>
+          <rect x="30" y="128" width="58" height="22" rx="6" fill="#ffff00" opacity="0.18" stroke="#eab308"/>
+          <text x="59" y="143" text-anchor="middle" fill="#fef08a" font-family="ui-monospace, monospace" font-size="11" font-weight="700">E • YEL</text>
+        </g>
+
+        <!-- F: Green -->
+        <g transform="translate(402, 152)">
+          <rect width="118" height="162" rx="12" fill="#071a0e" stroke="#00ff00" stroke-width="2.5"/>
+          <rect x="0" y="0" width="118" height="14" rx="6" fill="#00ff00"/>
+          <text x="59" y="54" text-anchor="middle" fill="#4ade80" font-size="24">⏱</text>
+          <text x="59" y="86" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="15" font-weight="700">SPEED</text>
+          <text x="59" y="106" text-anchor="middle" fill="#86efac" font-family="system-ui, sans-serif" font-size="11">0.25x → 1.5x</text>
+          <rect x="30" y="128" width="58" height="22" rx="6" fill="#00ff00" opacity="0.18" stroke="#22c55e"/>
+          <text x="59" y="143" text-anchor="middle" fill="#bbf7d0" font-family="ui-monospace, monospace" font-size="11" font-weight="700">F • GRN</text>
+        </g>
+
+        <!-- G: Blue -->
+        <g transform="translate(528, 152)">
+          <rect width="118" height="162" rx="12" fill="#071526" stroke="#0088ff" stroke-width="2.5"/>
+          <rect x="0" y="0" width="118" height="14" rx="6" fill="#0088ff"/>
+          <text x="59" y="54" text-anchor="middle" fill="#38bdf8" font-size="24">🎹</text>
+          <text x="59" y="86" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="15" font-weight="700">SOUNDS</text>
+          <text x="59" y="106" text-anchor="middle" fill="#7dd3fc" font-family="system-ui, sans-serif" font-size="11">Fav Instruments</text>
+          <rect x="30" y="128" width="58" height="22" rx="6" fill="#0088ff" opacity="0.22" stroke="#0088ff"/>
+          <text x="59" y="143" text-anchor="middle" fill="#bae6fd" font-family="ui-monospace, monospace" font-size="11" font-weight="700">G • BLU</text>
+        </g>
+
+        <!-- A: Purple -->
+        <g transform="translate(654, 152)">
+          <rect width="118" height="162" rx="12" fill="#130b26" stroke="#6600ff" stroke-width="2.5"/>
+          <rect x="0" y="0" width="118" height="14" rx="6" fill="#6600ff"/>
+          <text x="59" y="54" text-anchor="middle" fill="#c084fc" font-size="24">🎛</text>
+          <text x="59" y="86" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="15" font-weight="700">SPLIT/ARP</text>
+          <text x="59" y="106" text-anchor="middle" fill="#d8b4fe" font-family="system-ui, sans-serif" font-size="11">Chords &amp; Transpose</text>
+          <rect x="30" y="128" width="58" height="22" rx="6" fill="#6600ff" opacity="0.25" stroke="#8b5cf6"/>
+          <text x="59" y="143" text-anchor="middle" fill="#e9d5ff" font-family="ui-monospace, monospace" font-size="11" font-weight="700">A • PUR</text>
+        </g>
+
+        <!-- B: Magenta -->
+        <g transform="translate(780, 152)">
+          <rect width="118" height="162" rx="12" fill="#21081c" stroke="#ff00ff" stroke-width="2.5"/>
+          <rect x="0" y="0" width="118" height="14" rx="6" fill="#ff00ff"/>
+          <text x="59" y="54" text-anchor="middle" fill="#f472b6" font-size="24">🎵</text>
+          <text x="59" y="86" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="15" font-weight="700">SONGS/3D</text>
+          <text x="59" y="106" text-anchor="middle" fill="#f9a8d4" font-family="system-ui, sans-serif" font-size="11">Playlist &amp; Stage</text>
+          <rect x="30" y="128" width="58" height="22" rx="6" fill="#ff00ff" opacity="0.22" stroke="#e879f9"/>
+          <text x="59" y="143" text-anchor="middle" fill="#fbcfe8" font-family="ui-monospace, monospace" font-size="11" font-weight="700">B • MAG</text>
+        </g>
+
+        <!-- 5 Elevated Black Key Power Shortcuts (Exact 2-and-3 Tactile Piano Grouping!) -->
+        <!-- C#: Red/Orange -->
+        <g transform="translate(94, 62)">
+          <rect width="102" height="82" rx="10" fill="url(#stripeCs)" stroke="#f8fafc" stroke-width="1.5"/>
+          <rect x="5" y="5" width="92" height="72" rx="7" fill="#090d16" fill-opacity="0.86"/>
+          <text x="51" y="33" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">⏯ PLAY</text>
+          <text x="51" y="51" text-anchor="middle" fill="#fdba74" font-family="system-ui, sans-serif" font-size="10.5">Play / Pause</text>
+          <text x="51" y="69" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="10">C# (R/O)</text>
+        </g>
+
+        <!-- D#: Orange/Yellow -->
+        <g transform="translate(220, 62)">
+          <rect width="102" height="82" rx="10" fill="url(#stripeDs)" stroke="#f8fafc" stroke-width="1.5"/>
+          <rect x="5" y="5" width="92" height="72" rx="7" fill="#090d16" fill-opacity="0.86"/>
+          <text x="51" y="33" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">🔇 MUTE</text>
+          <text x="51" y="51" text-anchor="middle" fill="#fef08a" font-family="system-ui, sans-serif" font-size="10.5">Toggle Video</text>
+          <text x="51" y="69" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="10">D# (O/Y)</text>
+        </g>
+
+        <!-- F#: Green/Blue -->
+        <g transform="translate(472, 62)">
+          <rect width="102" height="82" rx="10" fill="url(#stripeFs)" stroke="#f8fafc" stroke-width="1.5"/>
+          <rect x="5" y="5" width="92" height="72" rx="7" fill="#090d16" fill-opacity="0.86"/>
+          <text x="51" y="33" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">⏪ -10s</text>
+          <text x="51" y="51" text-anchor="middle" fill="#7dd3fc" font-family="system-ui, sans-serif" font-size="10.5">Instant Back</text>
+          <text x="51" y="69" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="10">F# (G/B)</text>
+        </g>
+
+        <!-- G#: Blue/Purple -->
+        <g transform="translate(598, 62)">
+          <rect width="102" height="82" rx="10" fill="url(#stripeGs)" stroke="#f8fafc" stroke-width="1.5"/>
+          <rect x="5" y="5" width="92" height="72" rx="7" fill="#090d16" fill-opacity="0.86"/>
+          <text x="51" y="33" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">⏩ +10s</text>
+          <text x="51" y="51" text-anchor="middle" fill="#c4b5fd" font-family="system-ui, sans-serif" font-size="10.5">Instant Fwd</text>
+          <text x="51" y="69" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="10">G# (B/P)</text>
+        </g>
+
+        <!-- A#: Purple/Magenta -->
+        <g transform="translate(724, 62)">
+          <rect width="102" height="82" rx="10" fill="url(#stripeAs)" stroke="#f8fafc" stroke-width="1.5"/>
+          <rect x="5" y="5" width="92" height="72" rx="7" fill="#090d16" fill-opacity="0.86"/>
+          <text x="51" y="33" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">⏭ NEXT</text>
+          <text x="51" y="51" text-anchor="middle" fill="#f9a8d4" font-family="system-ui, sans-serif" font-size="10.5">Next Song</text>
+          <text x="51" y="69" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="10">A# (P/M)</text>
+        </g>
+      </svg>
+      <div class="svg-caption">
+        Concept Mockup — 1-Octave Chromatic Command Dock (Home Screen). Notice how the 5 black keys sit directly above the true piano seams (2-group + 3-group) with bi-color diagonal striped borders and high-contrast obsidian inner plates.
+      </div>
+    </div>
+
+    <h3>Canonical 12-Pitch-Class Color &amp; Stripe Table (Synced to <code>FallingNotes3D</code>)</h3>
+    <table>
+      <thead>
+        <tr><th>Mod 12</th><th>Note</th><th>Key Type</th><th>Canonical Visual</th><th>Design Role</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>0</code></td><td><strong>C</strong></td><td><span class="pill pill-white">White</span></td><td><span class="swatch" style="background:#ff0000"></span>Solid Red <code>#ff0000</code></td><td><strong>Universal Back / Exit</strong> (consistency = zero hesitation)</td></tr>
+        <tr><td><code>1</code></td><td><strong>C# / Db</strong></td><td><span class="pill pill-black">Black</span></td><td><span class="swatch" style="background:repeating-linear-gradient(45deg,#ff0000 0 5px,#ff8800 5px 10px)"></span>Red / Orange Stripes</td><td>2-Group Left Landmark (Play/Pause or Primary Toggle)</td></tr>
+        <tr><td><code>2</code></td><td><strong>D</strong></td><td><span class="pill pill-white">White</span></td><td><span class="swatch" style="background:#ff8800"></span>Solid Orange <code>#ff8800</code></td><td>Category 1 / Lowest Step Value</td></tr>
+        <tr><td><code>3</code></td><td><strong>D# / Eb</strong></td><td><span class="pill pill-black">Black</span></td><td><span class="swatch" style="background:repeating-linear-gradient(45deg,#ff8800 0 5px,#ffff00 5px 10px)"></span>Orange / Yellow Stripes</td><td>2-Group Right Landmark (Mute / Secondary Mode)</td></tr>
+        <tr><td><code>4</code></td><td><strong>E</strong></td><td><span class="pill pill-white">White</span></td><td><span class="swatch" style="background:#ffff00"></span>Solid Yellow <code>#ffff00</code></td><td>Category 2 / Low-Mid Step Value</td></tr>
+        <tr><td><code>5</code></td><td><strong>F</strong></td><td><span class="pill pill-white">White</span></td><td><span class="swatch" style="background:#00ff00"></span>Solid Green <code>#00ff00</code></td><td>Category 3 / Mid Step Value</td></tr>
+        <tr><td><code>6</code></td><td><strong>F# / Gb</strong></td><td><span class="pill pill-black">Black</span></td><td><span class="swatch" style="background:repeating-linear-gradient(45deg,#00ff00 0 5px,#0088ff 5px 10px)"></span>Green / Blue Stripes</td><td>3-Group Left Landmark (Step Down / Back)</td></tr>
+        <tr><td><code>7</code></td><td><strong>G</strong></td><td><span class="pill pill-white">White</span></td><td><span class="swatch" style="background:#0088ff"></span>Solid Blue <code>#0088ff</code></td><td>Category 4 / Normal / Mid-High Value</td></tr>
+        <tr><td><code>8</code></td><td><strong>G# / Ab</strong></td><td><span class="pill pill-black">Black</span></td><td><span class="swatch" style="background:repeating-linear-gradient(45deg,#0088ff 0 5px,#6600ff 5px 10px)"></span>Blue / Purple Stripes</td><td>3-Group Center Landmark (Step Up / Forward)</td></tr>
+        <tr><td><code>9</code></td><td><strong>A</strong></td><td><span class="pill pill-white">White</span></td><td><span class="swatch" style="background:#6600ff"></span>Solid Purple <code>#6600ff</code></td><td>Category 5 / High Value</td></tr>
+        <tr><td><code>10</code></td><td><strong>A# / Bb</strong></td><td><span class="pill pill-black">Black</span></td><td><span class="swatch" style="background:repeating-linear-gradient(45deg,#6600ff 0 5px,#ff00ff 5px 10px)"></span>Purple / Magenta Stripes</td><td>3-Group Right Landmark (Next / Alternate Page)</td></tr>
+        <tr><td><code>11</code></td><td><strong>B</strong></td><td><span class="pill pill-white">White</span></td><td><span class="swatch" style="background:#ff00ff"></span>Solid Magenta <code>#ff00ff</code></td><td>Category 6 / Max Value</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 3: WAKE-UP GESTURE ENGINE SPEC                                -->
+  <!-- ===================================================================== -->
+  <div class="card">
+    <h2>3. Walk-Up Gesture Engine (<code>PianoGestureDetector.js</code>)</h2>
+    <p>
+      The detector runs passively as a lightweight, zero-allocation state machine watching incoming MIDI
+      <code>NoteOn</code> / <code>NoteOff</code> timestamps. It never blocks normal piano playing until the full wake
+      signature completes.
+    </p>
+
+    <div class="grid-2">
+      <div>
+        <h3>Stage A — Idle / Walk-Up Awareness</h3>
+        <ul>
+          <li>Tracks <code>lastNoteTimeMs</code> and a rolling activity state.</li>
+          <li><strong>Idle Window (default <code>6000ms</code>):</strong> When no notes have been played for ≥6 seconds, the detector enters <code>ARMED_WALKUP</code> (slightly more forgiving glissando thresholds, because the user literally just walked up).</li>
+          <li><strong>While Actively Playing:</strong> Optional setting <code>allowTriggerWhilePlaying: true</code> (default) keeps the gesture available mid-session, but uses stricter glissando monotonicity + chord purity thresholds so an expressive song passage never false-triggers UI Mode.</li>
+        </ul>
+
+        <h3>Stage B — Downward Glissando Recognizer</h3>
+        <ul>
+          <li>Maintains a sliding ring buffer of the last 24 <code>NoteOn</code> events (<code>{ midi, timeMs, vel }</code>).</li>
+          <li>Checks for a descending run ending within the last <code>1200ms</code>:
+            <ul>
+              <li>At least <strong>5 distinct descending notes</strong> (configurable: 4–8).</li>
+              <li>Net downward span <strong>≥ 6 semitones</strong> (about a half-octave quick sweep — easy on 37-key and 88-key boards alike).</li>
+              <li>Inter-note onset spacing between <strong>8ms and 160ms</strong> (fast wrist/finger sweep).</li>
+              <li>Allows at most 1 minor pitch-order jitter (e.g., two adjacent keys hitting within 15ms out of order during a physical slide).</li>
+            </ul>
+          </li>
+          <li>When satisfied, records <code>glissandoDetectedAt = lastGlissNote.timeMs</code> and transitions to <code>AWAITING_CHORD</code> for <code>1400ms</code>.</li>
+        </ul>
+      </div>
+
+      <div>
+        <h3>Stage C — Landing Wake Chord Recognizer</h3>
+        <ul>
+          <li>Watches for a simultaneous chord struck after the glissando finishes (within <code>1400ms</code>, after a brief <code>≥70ms</code> separation or clear chord onset burst).</li>
+          <li>Collects currently held keys (plus any keys struck within a <code>160ms</code> chord-roll tolerance).</li>
+          <li>Computes the deduplicated pitch-class set: <code>pcs = Set(heldNotes.map(n =&gt; ((n % 12) + 12) % 12))</code>.</li>
+          <li>Verifies <strong>strict purity</strong>: exactly 3 pitch classes and <strong>zero stray notes</strong> outside the target set.</li>
+          <li>Requires a tiny <code>45ms</code> settle window so a 4-note chord doesn't prematurely fire on its 3rd note.</li>
+        </ul>
+
+        <div class="callout warn">
+          <strong>Verified Wake Chord Spec — Pure C Major Triad (<code>C–E–G</code> = <code>{0, 4, 7}</code>):</strong>
+          Locked in as <code>wakeChord: 'c_major'</code> (any octave, any inversion: root <code>C-E-G</code>, 1st <code>E-G-C</code>, 2nd <code>G-C-E</code>).
+          A 55ms settle window ensures 4-note extensions like <code>Cmaj7</code> and stray clusters like <code>C–D–E</code> never false-trigger.
+          Verified via 9/9 automated Node.js unit tests in <code>Library/piano_ui/PianoGestureDetector.js</code>.
+        </div>
+      </div>
+    </div>
+
+    <h3>Stage D — Instant Mute, Key-Release Flush &amp; Mode Handoff</h3>
+    <pre>
+PLAY_MODE (pass-through: returns false on MidiInputHandler)
+  │  downward glissando (≥5 notes, ≥6 semitones down, ≤160ms/step)
+  ▼
+AWAITING_CHORD (1.4s window, still pass-through)
+  │  pure wake chord {C,E,G} or {C,D,E} settles (45ms, no extra notes)
+  ▼
+ENTER UI_MODE:
+  1. adapter.silenceAll()          // stops soundfont audio + clears lit 2D/3D keys + active handles
+  2. ignoreReleasesFor(heldNotes)  // lifting your chord fingers never triggers a menu item
+  3. claimAllPianoNotes = true     // MidiInputHandler priority-20 handler returns true (blocks play)
+  4. overlay.show('home')          // blooms SVG (or Mini-3D) Chromatic Command Dock
+  │
+  │  user presses Red (C) at Home  OR  Esc  OR  inactivity timeout (20s)
+  ▼
+EXIT UI_MODE:
+  1. overlay.hide()
+  2. claimAllPianoNotes = false    // normal live playing resumes on the very next keystroke</pre>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 4: FAST MUSCLE-MEMORY MENU TREE                               -->
+  <!-- ===================================================================== -->
+  <div class="card">
+    <h2>4. Fast Muscle-Memory Menu Structure (7-Color + 5-Black Expert Layer)</h2>
+    <p>
+      Designed like a musical instrument: <strong>maximum depth = 2 keystrokes</strong> for 95% of daily actions, and
+      <strong>1 keystroke</strong> for tactile black-key shortcuts on the Home screen. Transitions commit immediately on
+      <code>NoteOn</code> (&lt;1ms) with zero animation blocking so experts can play rapid 2-note command motifs
+      (e.g., <code>D → F</code> = Volume 40%, <code>F → F</code> = Speed 0.75x, <code>E → G</code> = Jump +10s).
+    </p>
+
+    <div class="callout">
+      <strong>Golden Invariant Across Every Screen:</strong>
+      <strong>Red (<code>C</code>)</strong> is <em>always</em> <strong>Back / Exit</strong>. You never have to hunt for how to cancel or step up a level.
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width:130px">Screen</th>
+          <th>7 White Keys (C · D · E · F · G · A · B)</th>
+          <th>5 Striped Black Keys (C# · D# · F# · G# · A#)</th>
+          <th style="width:110px">Stay / Auto-Close</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>HOME</strong><br><span style="color:#94a3b8;font-size:11px">Root Cockpit</span></td>
+          <td>
+            <span style="color:#ff4d4d"><b>C</b> Exit</span> ·
+            <span style="color:#ff9f1c"><b>D</b> Volume &amp; Mix</span> ·
+            <span style="color:#facc15"><b>E</b> Jump / Seek</span> ·
+            <span style="color:#4ade80"><b>F</b> Speed</span> ·
+            <span style="color:#38bdf8"><b>G</b> Sounds</span> ·
+            <span style="color:#c084fc"><b>A</b> Split / Arp</span> ·
+            <span style="color:#f472b6"><b>B</b> Songs &amp; View</span>
+          </td>
+          <td>
+            <b>C#</b> ⏯ Play/Pause ·
+            <b>D#</b> 🔇 Mute Video ·
+            <b>F#</b> ⏪ -10s ·
+            <b>G#</b> ⏩ +10s ·
+            <b>A#</b> ⏭ Next Song
+          </td>
+          <td>Stays open until Exit or timeout</td>
+        </tr>
+        <tr>
+          <td><strong>VOLUME</strong><br><span style="color:#ff9f1c;font-size:11px">Home → D</span></td>
+          <td>
+            <b>C</b> Back ·
+            <b>D</b> 0% (Mute) ·
+            <b>E</b> 20% ·
+            <b>F</b> 40% ·
+            <b>G</b> 60% ·
+            <b>A</b> 80% ·
+            <b>B</b> 100%<br>
+            <span style="color:#94a3b8;font-size:11.5px">(Applies to active target channel shown in header; scales 0..10 for Instrument / Treble / Bass!)</span>
+          </td>
+          <td>
+            <b>C#</b> Target: Video ·
+            <b>D#</b> Target: All Inst ·
+            <b>F#</b> Target: Treble 𝄞 ·
+            <b>G#</b> Target: Bass 𝄢 ·
+            <b>A#</b> Autoplay On/Off
+          </td>
+          <td>Stays open (rapid A/B mixing!)</td>
+        </tr>
+        <tr>
+          <td><strong>JUMP / SEEK</strong><br><span style="color:#facc15;font-size:11px">Home → E</span></td>
+          <td>
+            <b>C</b> Back ·
+            <b>D</b> ⏮ Start (0:00) ·
+            <b>E</b> ⏪ -30s ·
+            <b>F</b> ◀ -10s ·
+            <b>G</b> ▶ +10s ·
+            <b>A</b> ⏩ +30s ·
+            <b>B</b> ⏭ Near End (-10s)
+          </td>
+          <td>
+            <b>C#</b> ⏯ Play/Pause ·
+            <b>D#</b> Jump 25% ·
+            <b>F#</b> Jump 50% ·
+            <b>G#</b> Jump 75% ·
+            <b>A#</b> -5s Practice Nudge
+          </td>
+          <td>Stays open (tap repeatedly!)</td>
+        </tr>
+        <tr>
+          <td><strong>SPEED</strong><br><span style="color:#4ade80;font-size:11px">Home → F</span></td>
+          <td>
+            <b>C</b> Back ·
+            <b>D</b> 0.25x ·
+            <b>E</b> 0.50x ·
+            <b>F</b> 0.75x ·
+            <b>G</b> 1.00x (Normal) ·
+            <b>A</b> 1.25x ·
+            <b>B</b> 1.50x
+          </td>
+          <td>
+            <b>C#</b> ⏯ Play/Pause ·
+            <b>D#</b> -0.10x Fine ·
+            <b>F#</b> +0.10x Fine ·
+            <b>G#</b> Reset 1.00x ·
+            <b>A#</b> ⏪ -5s Rewind
+          </td>
+          <td>Stays open</td>
+        </tr>
+        <tr>
+          <td><strong>SOUNDS</strong><br><span style="color:#38bdf8;font-size:11px">Home → G</span></td>
+          <td>
+            <b>C</b> Back ·
+            <b>D</b> Piano ·
+            <b>E</b> Wurlitzer EP ·
+            <b>F</b> Vibes ·
+            <b>G</b> Electric Guitar ·
+            <b>A</b> Marimba ·
+            <b>B</b> Synth<br>
+            <span style="color:#94a3b8;font-size:11.5px">(Page 2 via G#: Harp, Steel Drum, Music Box, Choir Aahs, Celesta, Chimes)</span>
+          </td>
+          <td>
+            <b>C#</b> Target: All ·
+            <b>D#</b> Target: Treble 𝄞 ·
+            <b>F#</b> Target: Bass 𝄢 ·
+            <b>G#</b> More Sounds (Pg 2) ·
+            <b>A#</b> Octave Shift (-1/0/+1)
+          </td>
+          <td>Stays open (audition instruments fast!)</td>
+        </tr>
+        <tr>
+          <td><strong>SPLIT &amp; ARP</strong><br><span style="color:#c084fc;font-size:11px">Home → A</span></td>
+          <td>
+            <b>C</b> Back ·
+            <b>D</b> Split Chords On/Off ·
+            <b>E</b> Arp On/Off ·
+            <b>F</b> Arp Pattern Cycle ·
+            <b>G</b> Arp Spread Step ·
+            <b>A</b> Transpose -1 ·
+            <b>B</b> Transpose +1
+          </td>
+          <td>
+            <b>C#</b> ⇄ Swap T/B ·
+            <b>D#</b> Reset Transpose 0 ·
+            <b>F#</b> Arp Anchor Cycle ·
+            <b>G#</b> Keep Prefs On/Off ·
+            <b>A#</b> ↺ Restore Defaults
+          </td>
+          <td>Stays open</td>
+        </tr>
+        <tr>
+          <td><strong>SONGS &amp; VIEW</strong><br><span style="color:#f472b6;font-size:11px">Home → B</span></td>
+          <td>
+            <b>C</b> Back ·
+            <b>D</b> ⏮ Prev Song ·
+            <b>E</b> ⏭ Next Song ·
+            <b>F</b> ▲ List Up ·
+            <b>G</b> ▼ List Down ·
+            <b>A</b> ▶ Play Selected ·
+            <b>B</b> 🌌 Cycle View (2D/3D/Stage/Full)
+          </td>
+          <td>
+            <b>C#</b> ⏯ Play/Pause ·
+            <b>D#</b> Cycle Playlist ·
+            <b>F#</b> Note Flow (Vert/Ang/Flat) ·
+            <b>G#</b> Cycle Strike FX ·
+            <b>A#</b> 🌈 Rainbow Keys
+          </td>
+          <td>Stays open (or auto-exit on ▶ Play)</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p style="font-size:12.5px; color:#94a3b8;">
+      <strong>Beginner Mode Toggle:</strong> Users who want an even cleaner 7-key-only view can toggle
+      <code>showBlackKeyShortcuts: false</code> (hides the 5 striped keys and exposes only the 7 solid rainbow cards);
+      experts leave all 12 enabled and can even trigger black-key shortcuts blind by touch.
+    </p>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 5: RECON FINDINGS & MIDI PRIORITY STACK                       -->
+  <!-- ===================================================================== -->
+  <div class="card">
+    <h2>5. Workspace Recon Findings &amp; Integration Architecture</h2>
+    <p>
+      Verified directly against <code>AardvarkPlaylist</code>, <code>Piano3D</code>, <code>PianoMidiController</code>,
+      and <code>Library/</code>:
+    </p>
+
+    <h3>A. Priority-Ordered <code>MidiInputHandler</code> Stack (Zero Collisions)</h3>
+    <p>
+      <code>Library/MidiInputHandler.js</code> already sorts subscribers by descending <code>priority</code> and skips
+      all lower-priority subscribers whenever a handler returns <code>true</code> (unless <code>includeClaimed: true</code>).
+    </p>
+    <table>
+      <thead>
+        <tr><th>Priority</th><th>Subscriber</th><th>Behavior</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>30</code></td><td><code>Piano3DAsset</code> Embedded 3D Panel Bridge</td><td>Claims bound hardware panel controls on iCON iKeyboard X.</td></tr>
+        <tr><td><code>25</code></td><td><code>MidiControlBridge</code> (<code>PianoMidiController</code> / <code>DjController</code>)</td><td>Claims physical DAW transport buttons, touch fader, jog wheel, pitch/mod wheels.</td></tr>
+        <tr style="background:rgba(56,189,248,0.12)"><td><code><strong>20</strong></code></td><td><strong><code>PianoUiMode</code> (NEW — Optional Plugin)</strong></td><td><strong>Play Mode:</strong> observes note stream &amp; returns <code>false</code> (pass-through).<br><strong>UI Mode:</strong> dispatches menu commands &amp; returns <code>true</code> (100% suppresses live piano audio/keys!).</td></tr>
+        <tr><td><code>10</code></td><td><code>AardvarkPlaylist/js/MidiInputManager.js</code></td><td>Live playing in AardvarkPlaylist (automatically silenced whenever Priority 20 claims!).</td></tr>
+        <tr><td><code>0–10</code></td><td><code>Piano3DAsset</code> Live Keybed Input</td><td>Live playing in Piano3D (automatically silenced whenever Priority 20 claims!).</td></tr>
+      </tbody>
+    </table>
+
+    <h3>B. Verified Host Hooks &amp; Edge Cases Discovered During Recon</h3>
+    <div class="grid-2">
+      <div>
+        <h4><code>AardvarkPlaylist</code> Compatibility</h4>
+        <ul>
+          <li><strong>Shared Core Already Present:</strong> <code>AardvarkPlaylist/luno.json</code> already loads <code>MidiInputHandler.js</code> and <code>PianoPerformanceKit.js</code>.</li>
+          <li><strong>Unified Adapter Ready:</strong> <code>PianoPerformanceKit.fromAardvarkPlayer(player)</code> already implements play/pause, seek, speed, video vol, mute, instruments, treble/bass volumes &amp; octaves, split, arp, and transpose.</li>
+          <li><strong>Extra Aardvark Hooks to Wrap:</strong> <code>player.playNextVideo()</code>, <code>player.playPrevVideo()</code>, <code>player.toggleFullscreen()</code>, <code>player.setDisplayMode()</code>, and <code>player.playlistManager</code> (for scrolling/picking songs in the Songs screen).</li>
+          <li><strong>Left-Handed Mirroring:</strong> <code>MidiInputManager.js</code> flips MIDI pitches when <code>geometrySettings.leftHanded</code> is enabled (<code>124 - note</code>). The Aardvark adapter must pass this orientation flag into <code>PianoUiMode</code> so downward glissandos &amp; color keys still match what the user sees!</li>
+          <li><strong>Clean Note-Handle Flush on Wake:</strong> On wake trigger, call <code>player.gt.instruments.stopAllNotes()</code>, <code>player.gt.pianoVisuals.turnOffAllNotes()</code>, and clear <code>player.midiInputManager._activeMidiNotes</code> so no stale voice handles linger.</li>
+        </ul>
+      </div>
+      <div>
+        <h4><code>Piano3D</code> &amp; <code>PianoMidiController</code> Compatibility</h4>
+        <ul>
+          <li><strong>Unified Adapter Ready:</strong> <code>PianoPerformanceKit.fromPiano3D(piano)</code> exposes all playback, audio, split/arp, display-mode (<code>window</code>/<code>monitor</code>/<code>stage</code>), and 3D controls.</li>
+          <li><strong>Clean Cutoff on Wake:</strong> Call <code>piano.turnOffAllNotes()</code> (which already calls <code>visuals.turnOffAllNotes()</code>, <code>effects.clear()</code>, and <code>stopAllAudio()</code>) + clear <code>piano._activeMidiNotes</code>.</li>
+          <li><strong><code>PianoMidiController</code> Synergy:</strong> Because physical iCON iKeyboard X panel buttons/faders live at <code>priority: 25</code>, they remain usable simultaneously — and optionally, while Piano UI Mode is open, we can mirror the active screen &amp; live value onto the iCON panel's 2-line LED readout (<code>UI: VOL</code> / <code>60%</code>)!</li>
+          <li><strong>Independent MIDI Activation:</strong> Even if <code>AardvarkPlaylist</code>'s own <code>midiEnabled</code> setting is off, enabling Piano UI Mode calls <code>MidiInputHandler.initAsync()</code> directly so walk-up detection works out of the box.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 6: STRICT SEPARATION / ZERO-LOAD MODULE DESIGN                -->
+  <!-- ===================================================================== -->
+  <div class="card">
+    <h2>6. Clean Decoupled Module Structure (Easy Toggle / Zero Load)</h2>
+    <p>
+      All code lives in one self-contained directory (<code>Library/piano_ui/</code>). Host apps only store a tiny
+      opt-in toggle (<code>localStorage['luno_piano_ui_mode']</code>) and lazy-load the bundle on demand:
+    </p>
+    <pre>
+Library/piano_ui/
+├── PianoUiPalette.js        # Canonical 12-note colors, bi-color stripe specs &amp; SVG defs
+├── PianoGestureDetector.js  # Pure MIDI stream analyzer (idle + downward glissando + wake chord)
+├── PianoUiMenus.js          # Declarative 7+5 menu graph &amp; fast action dispatch via PianoPerformanceKit
+├── PianoUiSvgOverlay.js     # Stunning dark-glass interactive SVG Chromatic Command Dock
+├── PianoUiMini3DOverlay.js  # [Phase 3, lazy] Transparent floating Mini-3D crystalline keyboard HUD
+└── PianoUiMode.js           # Orchestrator: attach(adapter), enable(), disable(), destroy()</pre>
+
+    <h3>Minimal Host Integration Contract (2–5 lines, 100% Removable)</h3>
+    <pre>
+// In AardvarkPlaylist OR Piano3D — NEVER statically required in luno.json!
+async function setPianoUiModeEnabled(on) {
+  if (!on) {
+    window._activePianoUiMode?.destroy();
+    window._activePianoUiMode = null;
+    localStorage.setItem('luno_piano_ui_mode', '0');
+    return;
+  }
+  if (new URLSearchParams(location.search).get('pianoUi') === '0') return;
+  await LunoLoader.lazyLoad(['Library/piano_ui/PianoUiMode.js']); // loads siblings only when ON
+  window._activePianoUiMode = await PianoUiMode.attach(adapter, {
+    renderer: 'svg',       // 'svg' | 'mini3d'
+    wakeChord: 'c_major',  // Pure C Major triad (C-E-G = {0, 4, 7})
+    showBlackKeys: true,   // false for simplified 7-color mode
+    autoHideSec: 20
+  });
+}</pre>
+    <p style="font-size:12.5px; color:#94a3b8;">
+      Deleting <code>Library/piano_ui/</code> or flipping the toggle to <code>OFF</code> leaves both
+      <code>AardvarkPlaylist</code> and <code>Piano3D</code> 100% untouched with zero dead code loaded into memory.
+    </p>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 7: PHASED BUILD ROADMAP                                       -->
+  <!-- ===================================================================== -->
+  <div class="card">
+    <h2>7. Phased Implementation Roadmap</h2>
+    <div class="grid-3">
+      <div style="background:#0a1120; border:1px solid #1e2d4a; border-radius:10px; padding:12px 14px;">
+        <div style="display:flex; align-items:center; margin-bottom:6px;">
+          <span class="step-num">1</span><strong>Phase 1 — Core + SVG Dock (✓ Built &amp; Verified)</strong>
+        </div>
+        <ul>
+          <li>Build <code>PianoUiPalette.js</code> + <code>PianoGestureDetector.js</code> (with unit-testable synthetic MIDI simulator for glissando + chord verification).</li>
+          <li>Build <code>PianoUiMenus.js</code> wired to <code>PianoPerformanceKit</code> + Aardvark/Piano3D host adapters.</li>
+          <li>Build the stunning dark-glass <code>PianoUiSvgOverlay.js</code> (7 rainbow cards + 5 diagonal-striped black keys, ripple press feedback, live meter, mouse/touch clickable).</li>
+          <li>Add opt-in lazy-loaded toggle in <code>Piano3D</code> &amp; <code>AardvarkPlaylist</code> (plus a one-click "Simulate Wake Gesture" test button).</li>
+        </ul>
+      </div>
+
+      <div style="background:#0a1120; border:1px solid #1e2d4a; border-radius:10px; padding:12px 14px;">
+        <div style="display:flex; align-items:center; margin-bottom:6px;">
+          <span class="step-num">2</span><strong>Phase 2 — Speed &amp; Real Hardware Tuning</strong>
+        </div>
+        <ul>
+          <li>Test live on your physical MIDI piano and tune glissando speed/span + wake chord settle timings via a lightweight Gesture Tuner popup.</li>
+          <li>Add live scrolling song-list preview inside the <strong>Songs &amp; View</strong> SVG overlay so you can pick any song in the playlist from across the room.</li>
+          <li>Add customizable 6-slot Favorite Instruments + optional subtle UI audio ticks vs. pure silence.</li>
+          <li>Add 7-key vs 12-key beginner/expert mode toggle.</li>
+        </ul>
+      </div>
+
+      <div style="background:#0a1120; border:1px solid #1e2d4a; border-radius:10px; padding:12px 14px;">
+        <div style="display:flex; align-items:center; margin-bottom:6px;">
+          <span class="step-num">3</span><strong>Phase 3 — Mini-3D Hologram &amp; Hardware Sync</strong>
+        </div>
+        <ul>
+          <li>Build optional lazy-loaded <code>PianoUiMini3DOverlay.js</code>: transparent-canvas floating miniature 3D crystal 1-octave piano that pops up over <em>any</em> interface with glowing extruded keys, holographic action panels, and key-strike shockwaves.</li>
+          <li>Optional live OLED display mirroring onto <code>PianoMidiController</code> (iCON iKeyboard X) while Piano UI Mode is active.</li>
+          <li>Optional in-scene projection above <code>Piano3DAsset</code> when in Stage Mode.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="sec8-advanced">
+    <h2>8. Advanced Ergonomics, Nano Banana Art Slicer &amp; Two-Handed Roadmap</h2>
+    <div class="grid-2">
+      <div>
+        <h3>A. Second-Tap Dig-In Paradigm (✓ Built)</h3>
+        <ul>
+          <li>Tapping an already-selected non-toggle key (e.g., tapping <strong>Blue / G = Electric Guitar</strong> a 2nd time) opens a focused inline parameter drawer for that item.</li>
+          <li><strong>Zero Hand Travel:</strong> The color key you double-tapped becomes <strong><code>↩ TAP BACK</code></strong>, while the remaining 6 white keys automatically map left-to-right to 6 ordered levels (e.g., Volume <code>0..10</code>, Fine Tempo around current speed, Split Point <code>C3..C5</code>, or Arp Spread <code>0..220ms</code>).</li>
+        </ul>
+
+        <h3>B. Draggable, Resizable Pocket SVG Dock (✓ Built)</h3>
+        <ul>
+          <li>Drag the header bar to park the SVG dock anywhere (left/right/corner); drag the bottom-right corner grip to scale cleanly from <strong>340px pocket-mini</strong> to <strong>1080px stage-wide</strong>, or tap <code>⤢ S / M / L</code>.</li>
+        </ul>
+
+        <h3>C. Physical <code>PianoMidiController</code> (iCON iKeyboard X) Synergy (✓ Wired)</h3>
+        <ul>
+          <li>While Piano UI Mode is open, the iCON <strong>Touch Fader</strong> dynamically controls the focused channel or Dig-In instrument volume/Arp spread, the <strong>Jog Encoder</strong> fine-tunes Speed / Song Cursor / Seek, and the 2-line <strong>OLED Display</strong> mirrors the active Piano UI screen.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>D. Nano Banana 4×4 Grid &amp; Slicer Pipeline (✓ Built)</h3>
+        <ul>
+          <li><code>Library/piano_ui/PianoUiArtAtlas.js</code> pairs with <code>Library/SpriteAtlasKit.js</code> to generate a square <code>1024×1024</code> 4×4 crude-SVG silhouette sheet (12 Instruments + 4 Home Category Emblems) and tailored Nano Banana prompts.</li>
+          <li>Supports both <strong>QuoraToys Dual-BG Atlas Lab</strong> (exact mathematical alpha) and <strong>1-shot Black-BG / Transparent PNG paste</strong> (<code>Ctrl+V</code>) with live hot-swap onto SVG &amp; Mini-3D keys.</li>
+          <li><strong>High-Impact Workspace Expansion Targets for Nano Banana Sliced Art:</strong>
+            <ul>
+              <li><code>Piano3D</code> Studio Instrument Picker &amp; Case Style Showcase cards (Walnut / Steampunk Red Baron / Classic Upright).</li>
+              <li><code>AardvarkPlaylist</code> Header Treble/Bass instrument badges &amp; Left-Panel Playlist mood/genre cover emblems.</li>
+              <li><code>Piano3D</code> Stage Mode holographic floating instrument medallions above split Treble/Bass zones.</li>
+            </ul>
+          </li>
+        </ul>
+
+        <h3>E. Future Phase — Two-Handed Split-Hand Expert Piano UI</h3>
+        <ul>
+          <li>Split incoming MIDI keys at Middle C (<code>MIDI 60</code>): <strong>Left Hand (Bass)</strong> drives a compact docked cockpit on the <strong>left edge</strong> (Transport, Seek, Volume, Bass voice), while <strong>Right Hand (Treble)</strong> drives a paired compact cockpit on the <strong>right edge</strong> (Sounds, Dig-In Volume, Arp, Speed) — turning any 49/61/88-key piano into a 24-button color-coded dual-hand command console!</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

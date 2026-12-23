@@ -386,224 +386,193 @@ class GlowTunesBridge {
   }
 
   _enterStageVoidMode() {
-      if (this._stageSaved) return;
-      const app = this.piano?._app;
-      const THREE = this.piano?.THREE || app?.THREE || globalThis.THREE;
-      if (!app || !app.scene || !app.renderer || !THREE) return;
+        if (this._stageSaved) return;
+        const app = this.piano?._app;
+        const THREE = this.piano?.THREE || app?.THREE || globalThis.THREE;
+        if (!app || !app.scene || !app.renderer || !THREE) return;
 
-      const scene = app.scene;
-      const renderer = app.renderer;
-      const canvas = renderer.domElement;
+        const scene = app.scene;
+        const renderer = app.renderer;
+        const canvas = renderer.domElement;
 
-      if (this._liftAnim) {
-        for (const it of this._liftAnim.items) {
-          if (it.obj) {
-            it.obj.position.y = it.origY;
-            it.obj.visible = it.wasVis;
-          }
-        }
-        this._liftAnim = null;
-      }
-
-      let pianoKeepRoot = this.piano.root;
-      if (pianoKeepRoot.parent && pianoKeepRoot.parent.userData?.pianoInstance === this.piano) {
-        pianoKeepRoot = pianoKeepRoot.parent;
-      }
-
-      const { floorObjs, midiObjs, treeObjs } = this._findStageKeepGroups();
-
-      const keepExact = new Set([pianoKeepRoot, ...floorObjs, ...treeObjs, ...midiObjs]);
-      const ancestorContainers = new Set();
-      const addAncestors = (node) => {
-        let cur = node?.parent;
-        while (cur) {
-          ancestorContainers.add(cur);
-          cur = cur.parent;
-        }
-      };
-      keepExact.forEach(addAncestors);
-
-      const liftItems = [];
-      const gatherToLift = (parentObj) => {
-        if (!parentObj || !parentObj.children) return;
-        for (const child of parentObj.children) {
-          if (child.isLight) continue;
-          if (keepExact.has(child)) continue;
-          if (ancestorContainers.has(child)) {
-            gatherToLift(child);
-            continue;
-          }
-          const nm = String(child.name || child.userData?.roomPropId || '').toLowerCase();
-          let delay = 0.14;
-          if (/ceiling|skyline|hang|edison/.test(nm)) delay = 0.0;
-          else if (/wall|glass/.test(nm)) delay = 0.07;
-          else if (/furniture|prop|plant|fire|espresso|monitor|human|gear|machine/.test(nm)) delay = 0.16;
-
-          liftItems.push({
-            obj: child,
-            origY: child.position.y,
-            wasVis: child.visible,
-            delay,
-            liftHeight: 15.5
-          });
-        }
-      };
-      gatherToLift(scene);
-
-      const accentProps = treeObjs.map((obj) => {
-        const inst = obj.userData?.holoStandInstance || obj.userData?.holoTreeInstance;
-        return { obj, wasVis: obj.visible, wasEnabled: inst ? Boolean(inst.enabled) : null };
-      });
-      const midiSaved = midiObjs.map((obj) => ({ obj, wasVis: obj.visible }));
-      const floorSaved = floorObjs.map((obj) => ({ obj, wasVis: obj.visible }));
-
-      const prevClearColor = new THREE.Color();
-      renderer.getClearColor(prevClearColor);
-      const prevClearAlpha = renderer.getClearAlpha();
-
-      this._stageSaved = {
-        liftItems,
-        accentProps,
-        midiSaved,
-        floorSaved,
-        sceneBg: scene.background,
-        sceneFog: scene.fog,
-        clearColor: prevClearColor,
-        clearAlpha: prevClearAlpha,
-        canvasPos: canvas.style.position,
-        canvasZ: canvas.style.zIndex,
-        canvasBg: canvas.style.background,
-        canvasPointerEvents: canvas.style.pointerEvents,
-        parentBg: canvas.parentElement ? canvas.parentElement.style.background : '',
-        camPos: app.camera ? app.camera.position.clone() : null,
-        ctrlTarget: app.controls ? app.controls.target.clone() : null
-      };
-
-      scene.background = null;
-      scene.fog = null;
-      renderer.setClearColor(0x000000, 0);
-      canvas.style.position = 'relative';
-      canvas.style.zIndex = '2';
-      canvas.style.background = 'transparent';
-      if (canvas.parentElement) canvas.parentElement.style.background = 'transparent';
-
-      this._liftAnim = {
-        dir: 'up',
-        elapsed: 0,
-        duration: 1.05,
-        items: liftItems
-      };
-
-      // Only build the translucent glass disc when the user actually chooses 'glass' floor mode
-      if (!['off', 'glass', 'room'].includes(this.stageFloorMode)) {
-        this.stageFloorMode = 'off';
-      }
-      this.stageKeepFloor = this.stageFloorMode !== 'off';
-      if (this.stageFloorMode === 'glass') {
-        this._buildStageFloor();
-      } else {
-        this._disposeStageFloor();
-      }
-      this._applyStageFloorMode();
-      this._applyStageSideProps();
-
-      if (app.camera && this.piano.root) {
-        this.piano.root.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(this.piano.keybedGroup || this.piano.root);
-        if (!box.isEmpty()) {
-          const center = box.getCenter(new THREE.Vector3());
-          const size = box.getSize(new THREE.Vector3());
-          const w = Math.max(0.6, size.x);
-
-          const q = new THREE.Quaternion();
-          this.piano.root.getWorldQuaternion(q);
-          const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize();
-          const up = new THREE.Vector3(0, 1, 0);
-
-          const target = center.clone().addScaledVector(up, w * 0.28);
-          const camPos = center.clone()
-            .addScaledVector(fwd, w * 1.18)
-            .addScaledVector(up, w * 0.62);
-
-          this._startCameraGlide(camPos, target, 1.0);
-        }
-      }
-    }
-
-  _exitStageVoidMode(immediate = false) {
-      if (!this._stageSaved) return;
-      const saved = this._stageSaved;
-      this._stageSaved = null;
-
-      this._disposeStageFloor();
-
-      const app = this.piano?._app;
-      if (app && app.scene && app.renderer) {
-        if (immediate) {
-          this._liftAnim = null;
-          for (const it of saved.liftItems || []) {
-            if (it?.obj) {
+        if (this._liftAnim) {
+          for (const it of this._liftAnim.items) {
+            if (it.obj) {
               it.obj.position.y = it.origY;
               it.obj.visible = it.wasVis;
             }
           }
-        } else if (Array.isArray(saved.liftItems) && saved.liftItems.length) {
-          for (const it of saved.liftItems) {
-            if (it?.obj && it.wasVis) {
-              it.obj.visible = true;
-              it.obj.position.y = it.origY + it.liftHeight;
-            }
-          }
-          this._liftAnim = {
-            dir: 'down',
-            elapsed: 0,
-            duration: 0.85,
-            items: saved.liftItems
-          };
+          this._liftAnim = null;
         }
 
-        if (Array.isArray(saved.floorSaved)) {
-          for (const f of saved.floorSaved) {
-            if (f?.obj) f.obj.visible = f.wasVis;
-          }
+        let pianoKeepRoot = this.piano.root;
+        if (pianoKeepRoot.parent && pianoKeepRoot.parent.userData?.pianoInstance === this.piano) {
+          pianoKeepRoot = pianoKeepRoot.parent;
         }
-        if (Array.isArray(saved.midiSaved)) {
-          for (const m of saved.midiSaved) {
-            if (m?.obj) m.obj.visible = m.wasVis;
-          }
-        }
-        if (Array.isArray(saved.accentProps)) {
-          for (const entry of saved.accentProps) {
-            if (!entry || !entry.obj) continue;
-            entry.obj.visible = entry.wasVis;
-            const inst = entry.obj.userData?.holoStandInstance || entry.obj.userData?.holoTreeInstance;
-            if (entry.wasEnabled !== null && inst && typeof inst.setEnabled === 'function') {
-              inst.setEnabled(entry.wasEnabled);
-            }
-          }
-        }
-        app.scene.background = saved.sceneBg;
-        app.scene.fog = saved.sceneFog;
-        app.renderer.setClearColor(saved.clearColor, saved.clearAlpha);
-        const canvas = app.renderer.domElement;
-        canvas.style.position = saved.canvasPos || '';
-        canvas.style.zIndex = saved.canvasZ || '';
-        canvas.style.background = saved.canvasBg || '';
-        canvas.style.pointerEvents = saved.canvasPointerEvents || '';
-        if (canvas.parentElement) canvas.parentElement.style.background = saved.parentBg || '';
 
-        if (app.camera && saved.camPos && saved.ctrlTarget) {
+        const { floorObjs, midiObjs, treeObjs } = this._findStageKeepGroups();
+
+        // Always keep only the piano + explicit toggleable props; floors are ONLY shown if stageFloorMode === 'room'!
+        const keepExact = new Set([pianoKeepRoot, ...floorObjs, ...treeObjs, ...midiObjs]);
+        const ancestorContainers = new Set();
+        const addAncestors = (node) => {
+          let cur = node?.parent;
+          while (cur) {
+            ancestorContainers.add(cur);
+            cur = cur.parent;
+          }
+        };
+        keepExact.forEach(addAncestors);
+
+        const liftItems = [];
+        const gatherToLift = (parentObj) => {
+          if (!parentObj || !parentObj.children) return;
+          for (const child of parentObj.children) {
+            if (child.isLight) continue;
+            if (keepExact.has(child)) continue;
+            if (ancestorContainers.has(child)) {
+              gatherToLift(child);
+              continue;
+            }
+            const nm = String(child.name || child.userData?.roomPropId || '').toLowerCase();
+            let delay = 0.12;
+            if (/ceiling|skyline|hang|edison/.test(nm)) delay = 0.0;
+            else if (/wall|glass|floor|ground|rug/.test(nm)) delay = 0.05;
+            else if (/furniture|prop|plant|fire|espresso|monitor|human|gear|machine/.test(nm)) delay = 0.14;
+
+            liftItems.push({
+              obj: child,
+              origY: child.position.y,
+              wasVis: child.visible,
+              delay,
+              liftHeight: 15.5
+            });
+          }
+        };
+        gatherToLift(scene);
+
+        const accentProps = treeObjs.map((obj) => {
+          const inst = obj.userData?.holoStandInstance || obj.userData?.holoTreeInstance;
+          return { obj, wasVis: obj.visible, wasEnabled: inst ? Boolean(inst.enabled) : null };
+        });
+        const midiSaved = midiObjs.map((obj) => ({ obj, wasVis: obj.visible }));
+        const floorSaved = floorObjs.map((obj) => ({ obj, wasVis: obj.visible }));
+
+        const prevClearColor = new THREE.Color();
+        renderer.getClearColor(prevClearColor);
+        const prevClearAlpha = renderer.getClearAlpha();
+
+        this._stageSaved = {
+          liftItems,
+          accentProps,
+          midiSaved,
+          floorSaved,
+          sceneBg: scene.background,
+          sceneFog: scene.fog,
+          clearColor: prevClearColor,
+          clearAlpha: prevClearAlpha,
+          canvasPos: canvas.style.position,
+          canvasZ: canvas.style.zIndex,
+          canvasBg: canvas.style.background,
+          canvasPointerEvents: canvas.style.pointerEvents,
+          parentBg: canvas.parentElement ? canvas.parentElement.style.background : ''
+        };
+
+        scene.background = null;
+        scene.fog = null;
+        renderer.setClearColor(0x000000, 0);
+        canvas.style.position = 'relative';
+        canvas.style.zIndex = '2';
+        canvas.style.background = 'transparent';
+        if (canvas.parentElement) canvas.parentElement.style.background = 'transparent';
+
+        this._liftAnim = {
+          dir: 'up',
+          elapsed: 0,
+          duration: 0.95,
+          items: liftItems
+        };
+
+        // Default clean video backdrop: NO floor blocking the video unless user explicitly chooses Glass or Room!
+        if (!['off', 'glass', 'room'].includes(this.stageFloorMode)) {
+          this.stageFloorMode = 'off';
+        }
+        this.stageKeepFloor = this.stageFloorMode !== 'off';
+        if (this.stageFloorMode === 'glass') {
+          this._buildStageFloor();
+        } else {
+          this._disposeStageFloor();
+        }
+        this._applyStageFloorMode();
+        this._applyStageSideProps();
+
+        // NOTE: Deliberately do NOT move or hijack the camera angle when hiding the room/showing video!
+        // Camera framing stays 100% wherever the user positioned it (use focusCameraOnPiano() explicitly if desired).
+      }
+
+  _exitStageVoidMode(immediate = false) {
+        if (!this._stageSaved) return;
+        const saved = this._stageSaved;
+        this._stageSaved = null;
+
+        this._disposeStageFloor();
+
+        const app = this.piano?._app;
+        if (app && app.scene && app.renderer) {
           if (immediate) {
-            app.camera.position.copy(saved.camPos);
-            app.controls?.target?.copy(saved.ctrlTarget);
-            app.controls?.update?.();
-          } else {
-            this._startCameraGlide(saved.camPos, saved.ctrlTarget, 0.72);
+            this._liftAnim = null;
+            for (const it of saved.liftItems || []) {
+              if (it?.obj) {
+                it.obj.position.y = it.origY;
+                it.obj.visible = it.wasVis;
+              }
+            }
+          } else if (Array.isArray(saved.liftItems) && saved.liftItems.length) {
+            for (const it of saved.liftItems) {
+              if (it?.obj && it.wasVis) {
+                it.obj.visible = true;
+                it.obj.position.y = it.origY + it.liftHeight;
+              }
+            }
+            this._liftAnim = {
+              dir: 'down',
+              elapsed: 0,
+              duration: 0.80,
+              items: saved.liftItems
+            };
           }
+
+          if (Array.isArray(saved.floorSaved)) {
+            for (const f of saved.floorSaved) {
+              if (f?.obj) f.obj.visible = f.wasVis;
+            }
+          }
+          if (Array.isArray(saved.midiSaved)) {
+            for (const m of saved.midiSaved) {
+              if (m?.obj) m.obj.visible = m.wasVis;
+            }
+          }
+          if (Array.isArray(saved.accentProps)) {
+            for (const entry of saved.accentProps) {
+              if (!entry || !entry.obj) continue;
+              entry.obj.visible = entry.wasVis;
+              const inst = entry.obj.userData?.holoStandInstance || entry.obj.userData?.holoTreeInstance;
+              if (entry.wasEnabled !== null && inst && typeof inst.setEnabled === 'function') {
+                inst.setEnabled(entry.wasEnabled);
+              }
+            }
+          }
+          app.scene.background = saved.sceneBg;
+          app.scene.fog = saved.sceneFog;
+          app.renderer.setClearColor(saved.clearColor, saved.clearAlpha);
+          const canvas = app.renderer.domElement;
+          canvas.style.position = saved.canvasPos || '';
+          canvas.style.zIndex = saved.canvasZ || '';
+          canvas.style.background = saved.canvasBg || '';
+          canvas.style.pointerEvents = saved.canvasPointerEvents || '';
+          if (canvas.parentElement) canvas.parentElement.style.background = saved.parentBg || '';
         }
       }
-    }
-
   setDisplayMode(mode) {
       const next = ['window', 'monitor', 'stage'].includes(mode) ? mode : 'window';
       if (next === 'monitor' && !this._findStudioMonitorScreen()) {
@@ -1846,47 +1815,49 @@ class GlowTunesBridge {
       }
 
   _findStageKeepGroups() {
-        const scene = this.piano?._app?.scene;
-        if (!scene) return { floorObjs: [], midiObjs: [], treeObjs: [] };
-        const floorObjs = [];
-        const midiObjs = [];
-        const treeObjs = [];
+          const scene = this.piano?._app?.scene;
+          if (!scene) return { floorObjs: [], midiObjs: [], treeObjs: [] };
+          const floorObjs = [];
+          const midiObjs = [];
+          const treeObjs = [];
 
-        const isFloorCandidate = (n) => {
-          if (n.name === 'workshop-floor' || n.name === 'PianoStandaloneFloor') return true;
-          if (n.parent === scene && n.isMesh && n.geometry?.type === 'PlaneGeometry' && Math.abs(n.position.y) < 0.05) {
-            return true;
-          }
-          return false;
-        };
+          const isFloorCandidate = (n) => {
+            const nm = String(n.name || n.userData?.roomPropId || '').toLowerCase();
+            if (nm === 'workshop-floor' || nm === 'pianostandalonefloor' || /(^|[_-])(floor|ground|rug|carpet|grid)($|[_-])/.test(nm)) {
+              return true;
+            }
+            if (n.isMesh && n.geometry?.type === 'PlaneGeometry' && Math.abs(n.position.y) < 0.08) {
+              return true;
+            }
+            return false;
+          };
 
-        const isMidiCandidate = (n) => Boolean(
-          n.name === 'WorkshopDjControllerWrapper' ||
-          n.userData?.roomPropId === 'WorkshopDjControllerWrapper' ||
-          n.userData?.roomPropId === 'mix101_midi' ||
-          n.userData?.djInstance
-        );
+          const isMidiCandidate = (n) => Boolean(
+            n.name === 'WorkshopDjControllerWrapper' ||
+            n.userData?.roomPropId === 'WorkshopDjControllerWrapper' ||
+            n.userData?.roomPropId === 'mix101_midi' ||
+            n.userData?.djInstance
+          );
 
-        const isTreeCandidate = (n) => Boolean(
-          n.userData?.holoStandInstance ||
-          n.userData?.holoTreeInstance ||
-          n.userData?.roomPropId === 'holo_stand' ||
-          n.userData?.roomPropId === 'holo_christmas_tree'
-        );
+          const isTreeCandidate = (n) => Boolean(
+            n.userData?.holoStandInstance ||
+            n.userData?.holoTreeInstance ||
+            n.userData?.roomPropId === 'holo_stand' ||
+            n.userData?.roomPropId === 'holo_christmas_tree'
+          );
 
-        const collect = (parent) => {
-          if (!parent || !parent.children) return;
-          for (const child of parent.children) {
-            if (isFloorCandidate(child)) { floorObjs.push(child); continue; }
-            if (isMidiCandidate(child)) { midiObjs.push(child); continue; }
-            if (isTreeCandidate(child)) { treeObjs.push(child); continue; }
-            if (child.name === 'CyberpunkWorkshopRoot') collect(child);
-          }
-        };
-        collect(scene);
-        return { floorObjs, midiObjs, treeObjs };
-      }
-
+          const collect = (parent) => {
+            if (!parent || !parent.children) return;
+            for (const child of parent.children) {
+              if (isFloorCandidate(child)) { floorObjs.push(child); continue; }
+              if (isMidiCandidate(child)) { midiObjs.push(child); continue; }
+              if (isTreeCandidate(child)) { treeObjs.push(child); continue; }
+              if (child.name === 'CyberpunkWorkshopRoot' || child.name === 'WorkshopRoomGroup') collect(child);
+            }
+          };
+          collect(scene);
+          return { floorObjs, midiObjs, treeObjs };
+        }
   _applyStageFloorMode() {
       const mode = ['off', 'glass', 'room'].includes(this.stageFloorMode) ? this.stageFloorMode : 'off';
       this.stageFloorMode = mode;
@@ -2060,6 +2031,25 @@ class GlowTunesBridge {
         this._hudSyncTimer = null;
       }
     }
+
+  focusCameraOnPiano() {
+        const app = this.piano?._app;
+        const THREE = this.piano?.THREE || app?.THREE || globalThis.THREE;
+        if (!app?.camera || !this.piano?.root || !THREE) return;
+        this.piano.root.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(this.piano.keybedGroup || this.piano.root);
+        if (box.isEmpty()) return;
+        const center = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
+        const w = Math.max(0.6, size.x);
+        const q = new THREE.Quaternion();
+        this.piano.root.getWorldQuaternion(q);
+        const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize();
+        const up = new THREE.Vector3(0, 1, 0);
+        const target = center.clone().addScaledVector(up, w * 0.24);
+        const camPos = center.clone().addScaledVector(fwd, w * 1.18).addScaledVector(up, w * 0.62);
+        this._startCameraGlide(camPos, target, 0.72);
+      }
 }
 
 globalThis.GlowTunesBridge = GlowTunesBridge;
